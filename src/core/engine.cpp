@@ -650,7 +650,7 @@ void GameEngine::load_from_save() {
 
 void GameEngine::restart_from_save() {
     if (save_.valid) {
-        deaths_ = std::max(deaths_, save_.deaths);
+        deaths_ = std::max(deaths_, int(save_.deaths));
         if (int(save_.room_id) != current_room_id_) {
             load_room_by_id(int(save_.room_id));
         }

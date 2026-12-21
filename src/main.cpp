@@ -305,6 +305,8 @@ int main(int argc, char** argv) {
         plat_shutdown();
         return rc;
     }
+#else
+    (void)headless;
 #endif
 
     GameEngine engine;
