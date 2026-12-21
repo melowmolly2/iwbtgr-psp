@@ -234,9 +234,14 @@ void plat_begin_frame(uint32_t clear_rgba, DisplayMode mode) {
     g_bound_tex = -1;
 
     sceGuStart(GU_DIRECT, g_list);
-    sceGuClearColor(clear_rgba);
+    sceGuScissor(0, 0, PSP_W, PSP_H);
+    sceGuClearColor(make_rgba(0, 0, 0, 255));
     sceGuClear(GU_COLOR_BUFFER_BIT);
     sceGuScissor(g_vp.x, g_vp.y, g_vp.x + g_vp.w, g_vp.y + g_vp.h);
+    if (clear_rgba != make_rgba(0, 0, 0, 255)) {
+        sceGuClearColor(clear_rgba);
+        sceGuClear(GU_COLOR_BUFFER_BIT);
+    }
 }
 
 void plat_draw_rect_grad(float x, float y, float w, float h, uint32_t c_top, uint32_t c_bot) {
