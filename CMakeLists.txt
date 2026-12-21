@@ -24,6 +24,9 @@ target_link_libraries(iwbtgr_psp PRIVATE
     psppower
     pspaudio
     pspdebug
+    vorbisfile
+    vorbis
+    ogg
     m
 )
 

@@ -66,7 +66,12 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
         return false;
     }
 
-    plat_audio_init("data");
+    std::string data_root = "data";
+    if (assets_root_.size() > 6 &&
+        assets_root_.compare(assets_root_.size() - 6, 6, "assets") == 0) {
+        data_root = assets_root_.substr(0, assets_root_.size() - 6) + "data";
+    }
+    plat_audio_init(data_root);
 
     if (!load_room_by_id(0)) {
         std::fprintf(stderr, "Engine init failed: rGuy1\n");

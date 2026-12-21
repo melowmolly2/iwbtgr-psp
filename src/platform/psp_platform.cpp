@@ -11,6 +11,7 @@
 #include <pspgum.h>
 #include <pspkernel.h>
 #include <psppower.h>
+#include <vorbis/vorbisfile.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -375,33 +376,190 @@ const char* plat_name() {
 }
 
 static std::string g_psp_audio_root = "data";
-static int g_psp_sfx_ch = -1;
+static int g_psp_audio_ch = -1;
+static SceUID g_psp_audio_thid = -1;
+static SceUID g_psp_audio_sema = -1;
+static volatile int g_psp_audio_running = 0;
+
 static std::unordered_map<std::string, std::vector<int16_t>> g_psp_sfx_pcm;
+
+struct PspSfxVoice {
+    const int16_t* data = nullptr;
+    size_t total_samples = 0; // stereo interleaved int16 count
+    size_t pos = 0;
+    bool active = false;
+};
+static const int MAX_PSP_VOICES = 8;
+static PspSfxVoice g_psp_voices[MAX_PSP_VOICES];
+
+static std::string g_psp_bgm_current;
+static std::string g_psp_bgm_pending;
+static bool g_psp_bgm_dirty = false;
+static bool g_psp_bgm_stop = false;
+
+static int16_t __attribute__((aligned(64))) g_audio_mix_buf[2][1024 * 2];
+
+static int psp_audio_thread(SceSize args, void* argp) {
+    (void)args; (void)argp;
+    OggVorbis_File vf;
+    bool vf_open = false;
+    int vf_channels = 2;
+    long vf_rate = 44100;
+    int buf_idx = 0;
+    int16_t raw_ogg[1024 * 2];
+
+    while (g_psp_audio_running) {
+        // Check for BGM change/stop requests
+        bool do_stop = false;
+        std::string next_bgm;
+        if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
+        if (g_psp_bgm_stop) {
+            do_stop = true;
+            g_psp_bgm_stop = false;
+            g_psp_bgm_dirty = false;
+        } else if (g_psp_bgm_dirty) {
+            next_bgm = g_psp_bgm_pending;
+            g_psp_bgm_dirty = false;
+        }
+        if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
+
+        if (do_stop && vf_open) {
+            ov_clear(&vf);
+            vf_open = false;
+        }
+        if (!next_bgm.empty()) {
+            if (vf_open) {
+                ov_clear(&vf);
+                vf_open = false;
+            }
+            if (ov_fopen(next_bgm.c_str(), &vf) == 0) {
+                vorbis_info* vi = ov_info(&vf, -1);
+                vf_channels = (vi && vi->channels == 1) ? 1 : 2;
+                vf_rate = (vi && vi->rate > 0) ? vi->rate : 44100;
+                vf_open = true;
+            }
+        }
+
+        int16_t* out = g_audio_mix_buf[buf_idx];
+        std::memset(out, 0, sizeof(g_audio_mix_buf[0]));
+
+        // 1. Decode looping OGG BGM into out (70% volume)
+        if (vf_open) {
+            int need_frames = (vf_rate <= 24000) ? 512 : 1024;
+            int bytes_per_frame = vf_channels * 2;
+            int need_bytes = need_frames * bytes_per_frame;
+            int got_bytes = 0;
+            int bit_sec = 0;
+            while (got_bytes < need_bytes) {
+                long r = ov_read(&vf, reinterpret_cast<char*>(raw_ogg) + got_bytes,
+                                 need_bytes - got_bytes, 0, 2, 1, &bit_sec);
+                if (r == 0) {
+                    if (ov_pcm_seek(&vf, 0) != 0) break;
+                } else if (r < 0) {
+                    break;
+                } else {
+                    got_bytes += int(r);
+                }
+            }
+            int got_frames = got_bytes / bytes_per_frame;
+            if (vf_rate <= 24000) {
+                for (int i = 0; i < got_frames && (i * 2 + 1) < 1024; ++i) {
+                    int16_t l = (vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2];
+                    int16_t r = (vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2 + 1];
+                    int16_t sl = int16_t((int32_t(l) * 7) / 10);
+                    int16_t sr = int16_t((int32_t(r) * 7) / 10);
+                    out[(i * 2) * 2]     = sl;
+                    out[(i * 2) * 2 + 1] = sr;
+                    out[(i * 2 + 1) * 2]     = sl;
+                    out[(i * 2 + 1) * 2 + 1] = sr;
+                }
+            } else {
+                for (int i = 0; i < got_frames && i < 1024; ++i) {
+                    int16_t l = (vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2];
+                    int16_t r = (vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2 + 1];
+                    out[i * 2]     = int16_t((int32_t(l) * 7) / 10);
+                    out[i * 2 + 1] = int16_t((int32_t(r) * 7) / 10);
+                }
+            }
+        }
+
+        // 2. Mix up to 8 active WAV SFX voices
+        if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
+        for (int v = 0; v < MAX_PSP_VOICES; ++v) {
+            PspSfxVoice& voice = g_psp_voices[v];
+            if (!voice.active || !voice.data) continue;
+            size_t avail = voice.total_samples - voice.pos;
+            size_t count = std::min(size_t(1024 * 2), avail);
+            for (size_t s = 0; s < count; ++s) {
+                int32_t mixed = int32_t(out[s]) + int32_t(voice.data[voice.pos + s]);
+                if (mixed > 32767) mixed = 32767;
+                else if (mixed < -32768) mixed = -32768;
+                out[s] = int16_t(mixed);
+            }
+            voice.pos += count;
+            if (voice.pos >= voice.total_samples) {
+                voice.active = false;
+            }
+        }
+        if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
+
+        sceAudioOutputBlocking(g_psp_audio_ch, PSP_AUDIO_VOLUME_MAX, out);
+        buf_idx ^= 1;
+    }
+
+    if (vf_open) ov_clear(&vf);
+    return 0;
+}
 
 bool plat_audio_init(const std::string& data_root) {
     g_psp_audio_root = data_root.empty() ? "data" : data_root;
-    if (g_psp_sfx_ch < 0) {
-        g_psp_sfx_ch = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, 1024, PSP_AUDIO_FORMAT_STEREO);
+    if (g_psp_audio_ch < 0) {
+        g_psp_audio_ch = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, 1024, PSP_AUDIO_FORMAT_STEREO);
+    }
+    if (g_psp_audio_ch < 0) return false;
+    if (g_psp_audio_sema < 0) {
+        g_psp_audio_sema = sceKernelCreateSema("iwbtgr_audio_sema", 0, 1, 1, nullptr);
+    }
+    if (!g_psp_audio_running) {
+        g_psp_audio_running = 1;
+        g_psp_audio_thid = sceKernelCreateThread("iwbtgr_audio", psp_audio_thread, 0x12, 0x10000, 0, nullptr);
+        if (g_psp_audio_thid >= 0) {
+            sceKernelStartThread(g_psp_audio_thid, 0, nullptr);
+        }
     }
     return true;
 }
 
 void plat_audio_shutdown() {
-    if (g_psp_sfx_ch >= 0) {
-        sceAudioChRelease(g_psp_sfx_ch);
-        g_psp_sfx_ch = -1;
+    if (g_psp_audio_running) {
+        g_psp_audio_running = 0;
+        if (g_psp_audio_thid >= 0) {
+            sceKernelWaitThreadEnd(g_psp_audio_thid, nullptr);
+            sceKernelDeleteThread(g_psp_audio_thid);
+            g_psp_audio_thid = -1;
+        }
     }
+    if (g_psp_audio_sema >= 0) {
+        sceKernelDeleteSema(g_psp_audio_sema);
+        g_psp_audio_sema = -1;
+    }
+    if (g_psp_audio_ch >= 0) {
+        sceAudioChRelease(g_psp_audio_ch);
+        g_psp_audio_ch = -1;
+    }
+    for (int v = 0; v < MAX_PSP_VOICES; ++v) g_psp_voices[v].active = false;
     g_psp_sfx_pcm.clear();
+    g_psp_bgm_current.clear();
 }
 
 void plat_play_sfx(const char* name) {
-    if (!name || !name[0] || g_psp_sfx_ch < 0) return;
+    if (!name || !name[0] || g_psp_audio_ch < 0) return;
     std::string key(name);
     auto it = g_psp_sfx_pcm.find(key);
     if (it == g_psp_sfx_pcm.end()) {
         std::vector<uint8_t> raw;
-        std::string p1 = g_psp_audio_root + "/sounds/" + key + ".wav";
-        std::string p2 = g_psp_audio_root + "/" + key + ".wav";
+        std::string p1 = g_psp_audio_root + "/" + key + ".wav";
+        std::string p2 = g_psp_audio_root + "/sounds/" + key + ".wav";
         bool ok = plat_read_file(p1, raw) || plat_read_file(p2, raw);
         std::vector<int16_t> pcm;
         if (ok && raw.size() > 44 && std::memcmp(raw.data(), "RIFF", 4) == 0) {
@@ -438,16 +596,39 @@ void plat_play_sfx(const char* name) {
         it = g_psp_sfx_pcm.emplace(key, std::move(pcm)).first;
     }
     const std::vector<int16_t>& buf = it->second;
-    if (buf.size() >= 2048) {
-        sceAudioOutput(g_psp_sfx_ch, PSP_AUDIO_VOLUME_MAX, const_cast<int16_t*>(buf.data()));
+    if (buf.empty()) return;
+
+    if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
+    int slot = 0;
+    for (int v = 0; v < MAX_PSP_VOICES; ++v) {
+        if (!g_psp_voices[v].active) { slot = v; break; }
     }
+    g_psp_voices[slot].data = buf.data();
+    g_psp_voices[slot].total_samples = buf.size();
+    g_psp_voices[slot].pos = 0;
+    g_psp_voices[slot].active = true;
+    if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
 }
 
 void plat_play_bgm(const char* name) {
-    (void)name; // Streaming BGM hook ready for external data/music/ PCM/OGG assets
+    if (!name || !name[0] || g_psp_audio_ch < 0) return;
+    std::string track(name);
+    if (track == g_psp_bgm_current) return;
+    g_psp_bgm_current = track;
+    std::string path = g_psp_audio_root + "/" + track + ".ogg";
+    if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
+    g_psp_bgm_pending = path;
+    g_psp_bgm_dirty = true;
+    g_psp_bgm_stop = false;
+    if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
 }
 
 void plat_stop_bgm() {
+    g_psp_bgm_current.clear();
+    if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
+    g_psp_bgm_stop = true;
+    g_psp_bgm_dirty = false;
+    if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
 }
 
 } // namespace iwbtgr
