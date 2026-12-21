@@ -199,6 +199,7 @@ private:
     uint32_t next_rng();
 
     std::string assets_root_;
+    std::string save_path_;
     AssetManager assets_;
     RoomAsset room_asset_;
     int current_room_id_ = 0;

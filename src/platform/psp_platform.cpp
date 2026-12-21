@@ -79,14 +79,6 @@ struct ColorVertex2D {
     int16_t pad;
 };
 
-static inline int16_t map_x(float vx) {
-    return int16_t(g_vp.x + vx * float(g_vp.w) / float(iwbtgr::VIRTUAL_W));
-}
-
-static inline int16_t map_y(float vy) {
-    return int16_t(g_vp.y + vy * float(g_vp.h) / float(iwbtgr::VIRTUAL_H));
-}
-
 static void bind_texture(int tex_id) {
     if (tex_id < 0 || tex_id >= int(g_textures.size())) return;
     if (tex_id == g_bound_tex) return;
@@ -246,12 +238,19 @@ void plat_begin_frame(uint32_t clear_rgba, DisplayMode mode) {
 }
 
 void plat_draw_rect_grad(float x, float y, float w, float h, uint32_t c_top, uint32_t c_bot) {
+    float sx0 = float(g_vp.x) + x * float(g_vp.w) / float(iwbtgr::VIRTUAL_W);
+    float sy0 = float(g_vp.y) + y * float(g_vp.h) / float(iwbtgr::VIRTUAL_H);
+    float sx1 = float(g_vp.x) + (x + w) * float(g_vp.w) / float(iwbtgr::VIRTUAL_W);
+    float sy1 = float(g_vp.y) + (y + h) * float(g_vp.h) / float(iwbtgr::VIRTUAL_H);
+    if (sx1 <= 0.0f || sy1 <= 0.0f || sx0 >= float(PSP_W) || sy0 >= float(PSP_H)) return;
+    int16_t x0 = int16_t(std::max(0.0f, std::min(float(PSP_W), sx0)));
+    int16_t y0 = int16_t(std::max(0.0f, std::min(float(PSP_H), sy0)));
+    int16_t x1 = int16_t(std::max(0.0f, std::min(float(PSP_W), sx1)));
+    int16_t y1 = int16_t(std::max(0.0f, std::min(float(PSP_H), sy1)));
+    if (x1 <= x0 || y1 <= y0) return;
+
     sceGuDisable(GU_TEXTURE_2D);
     ColorVertex2D* v = static_cast<ColorVertex2D*>(sceGuGetMemory(4 * sizeof(ColorVertex2D)));
-    int16_t x0 = map_x(x);
-    int16_t y0 = map_y(y);
-    int16_t x1 = map_x(x + w);
-    int16_t y1 = map_y(y + h);
     v[0] = {c_top, x0, y0, 0, 0};
     v[1] = {c_top, x1, y0, 0, 0};
     v[2] = {c_bot, x0, y1, 0, 0};
@@ -274,14 +273,49 @@ void plat_draw_rect_screen(int sx, int sy, int sw, int sh, uint32_t rgba) {
 void plat_draw_tex_region(int tex_id, int u, int v, int sw, int sh,
                           float dx, float dy, float dw, float dh,
                           bool flip_x, bool flip_y, uint32_t tint_rgba) {
+    if (dw <= 0.0f || dh <= 0.0f || sw <= 0 || sh <= 0) return;
+    float sx0 = float(g_vp.x) + dx * float(g_vp.w) / float(iwbtgr::VIRTUAL_W);
+    float sy0 = float(g_vp.y) + dy * float(g_vp.h) / float(iwbtgr::VIRTUAL_H);
+    float sx1 = float(g_vp.x) + (dx + dw) * float(g_vp.w) / float(iwbtgr::VIRTUAL_W);
+    float sy1 = float(g_vp.y) + (dy + dh) * float(g_vp.h) / float(iwbtgr::VIRTUAL_H);
+    if (sx1 <= 0.0f || sy1 <= 0.0f || sx0 >= float(PSP_W) || sy0 >= float(PSP_H)) return;
+
+    float fu0 = float(flip_x ? (u + sw) : u);
+    float fu1 = float(flip_x ? u : (u + sw));
+    float fv0 = float(flip_y ? (v + sh) : v);
+    float fv1 = float(flip_y ? v : (v + sh));
+
+    float span_x = sx1 - sx0;
+    float span_y = sy1 - sy0;
+    if (span_x <= 0.001f || span_y <= 0.001f) return;
+
+    // Clip against [0, PSP_W] x [0, PSP_H] so GU_TRANSFORM_2D never receives negative coords
+    if (sx0 < 0.0f) {
+        float t = (0.0f - sx0) / span_x;
+        fu0 = fu0 + (fu1 - fu0) * t;
+        sx0 = 0.0f;
+    }
+    if (sx1 > float(PSP_W)) {
+        float t = (float(PSP_W) - sx0) / (sx1 - sx0);
+        fu1 = fu0 + (fu1 - fu0) * t;
+        sx1 = float(PSP_W);
+    }
+    if (sy0 < 0.0f) {
+        float t = (0.0f - sy0) / span_y;
+        fv0 = fv0 + (fv1 - fv0) * t;
+        sy0 = 0.0f;
+    }
+    if (sy1 > float(PSP_H)) {
+        float t = (float(PSP_H) - sy0) / (sy1 - sy0);
+        fv1 = fv0 + (fv1 - fv0) * t;
+        sy1 = float(PSP_H);
+    }
+    if (sx1 <= sx0 || sy1 <= sy0) return;
+
     bind_texture(tex_id);
     TexColorVertex2D* vt = static_cast<TexColorVertex2D*>(sceGuGetMemory(2 * sizeof(TexColorVertex2D)));
-    int16_t u0 = int16_t(flip_x ? (u + sw) : u);
-    int16_t u1 = int16_t(flip_x ? u : (u + sw));
-    int16_t v0 = int16_t(flip_y ? (v + sh) : v);
-    int16_t v1 = int16_t(flip_y ? v : (v + sh));
-    vt[0] = {u0, v0, tint_rgba, map_x(dx), map_y(dy), 0, 0};
-    vt[1] = {u1, v1, tint_rgba, map_x(dx + dw), map_y(dy + dh), 0, 0};
+    vt[0] = {int16_t(fu0), int16_t(fv0), tint_rgba, int16_t(sx0), int16_t(sy0), 0, 0};
+    vt[1] = {int16_t(fu1), int16_t(fv1), tint_rgba, int16_t(sx1), int16_t(sy1), 0, 0};
     sceGuDrawArray(GU_SPRITES, GU_TEXTURE_16BIT | GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D,
                    2, nullptr, vt);
 }

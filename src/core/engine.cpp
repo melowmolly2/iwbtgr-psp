@@ -67,9 +67,12 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     }
 
     std::string data_root = "data";
+    save_path_ = SAVE_FILENAME;
     if (assets_root_.size() > 6 &&
         assets_root_.compare(assets_root_.size() - 6, 6, "assets") == 0) {
-        data_root = assets_root_.substr(0, assets_root_.size() - 6) + "data";
+        std::string base = assets_root_.substr(0, assets_root_.size() - 6);
+        data_root = base + "data";
+        save_path_ = base + SAVE_FILENAME;
     }
     plat_audio_init(data_root);
 
@@ -591,7 +594,7 @@ void GameEngine::update_camera() {
 
 void GameEngine::load_save_file() {
     std::vector<uint8_t> data;
-    if (!plat_read_file(SAVE_FILENAME, data)) return;
+    if (!plat_read_file(save_path_.empty() ? std::string(SAVE_FILENAME) : save_path_, data)) return;
     if (data.size() < 28) return;
     SaveData tmp;
     std::memset(&tmp, 0, sizeof(tmp));
@@ -605,7 +608,7 @@ void GameEngine::load_save_file() {
 }
 
 void GameEngine::write_save_file() {
-    plat_write_file(SAVE_FILENAME, &save_, sizeof(SaveData));
+    plat_write_file(save_path_.empty() ? std::string(SAVE_FILENAME) : save_path_, &save_, sizeof(SaveData));
 }
 
 void GameEngine::save_game(float sx, float sy) {
@@ -2515,7 +2518,7 @@ void GameEngine::render() {
     if (game_over_active_ && game_over_timer_ >= 20 && spr_game_over_ >= 0) {
         draw_sprite_at(spr_game_over_, 0, cam_x_ + 400.0f, cam_y_ + 304.0f, 1.0f, 1.0f);
         plat_draw_rect_screen(122, 236, 236, 16, make_rgba(0, 0, 0, 200));
-        plat_draw_text_screen(130, 240, "PRESS TRIANGLE/L/R TO RETRY", make_rgba(255, 220, 220), 1);
+        plat_draw_text_screen(130, 240, "PRESS TRIANGLE / L TO RETRY", make_rgba(255, 220, 220), 1);
     }
 
     // 5. Screen-space crisp HUD / banners
