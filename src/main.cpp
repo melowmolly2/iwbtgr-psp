@@ -2,7 +2,13 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
+
+#ifdef IWBTGR_PLATFORM_PSP
+#include <pspdebug.h>
+#include <pspkernel.h>
+#endif
 
 #include "core/engine.h"
 #include "platform/platform.h"
@@ -289,10 +295,30 @@ static int run_headless_test(const std::string& assets_root) {
 int main(int argc, char** argv) {
     bool headless = false;
     std::string assets_root = "assets";
+    bool explicit_assets = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--headless-test") == 0) headless = true;
-        else if (std::strcmp(argv[i], "--assets") == 0 && i + 1 < argc) assets_root = argv[++i];
+        else if (std::strcmp(argv[i], "--assets") == 0 && i + 1 < argc) {
+            assets_root = argv[++i];
+            explicit_assets = true;
+        }
     }
+
+#ifdef IWBTGR_PLATFORM_PSP
+    if (!explicit_assets && argc > 0 && argv[0]) {
+        std::string exe_path(argv[0]);
+        size_t slash = exe_path.find_last_of("/\\");
+        if (slash != std::string::npos) {
+            std::string dir = exe_path.substr(0, slash + 1);
+            std::vector<uint8_t> probe;
+            if (plat_read_file(dir + "assets/sprites.bin", probe)) {
+                assets_root = dir + "assets";
+            }
+        }
+    }
+#else
+    (void)explicit_assets;
+#endif
 
     if (!plat_init("IWBTGR 1.5.3 - PSP Port Preview (480x272 @ 50 FPS)")) {
         std::fprintf(stderr, "Platform init failed\n");
@@ -309,9 +335,15 @@ int main(int argc, char** argv) {
     (void)headless;
 #endif
 
-    GameEngine engine;
-    if (!engine.init(assets_root, false)) {
+    std::unique_ptr<GameEngine> engine(new GameEngine());
+    if (!engine->init(assets_root, false)) {
         std::fprintf(stderr, "Failed to initialize game engine from '%s'\n", assets_root.c_str());
+#ifdef IWBTGR_PLATFORM_PSP
+        pspDebugScreenInit();
+        pspDebugScreenPrintf("IWBTGR PSP: Failed to load assets from:\n  %s\n", assets_root.c_str());
+        pspDebugScreenPrintf("Make sure assets/ is next to EBOOT.PBP!\n");
+        sceKernelDelayThread(5000000);
+#endif
         plat_shutdown();
         return 1;
     }
@@ -321,8 +353,8 @@ int main(int argc, char** argv) {
 
     while (!plat_should_quit()) {
         uint32_t buttons = plat_poll_input();
-        engine.step(buttons);
-        engine.render();
+        engine->step(buttons);
+        engine->render();
 
         next_tick += frame_us;
         uint64_t now = plat_get_time_us();
@@ -333,7 +365,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    engine.shutdown();
+    engine->shutdown();
     plat_shutdown();
     return 0;
 }

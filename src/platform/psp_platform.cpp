@@ -49,7 +49,7 @@ static void setup_callbacks() {
     }
 }
 
-static unsigned int __attribute__((aligned(16))) g_list[65536];
+static unsigned int __attribute__((aligned(16))) g_list[262144];
 
 struct PspTexture {
     bool valid = false;
@@ -100,6 +100,7 @@ static void bind_texture(int tex_id) {
         sceGuTexMode(GU_PSM_8888, 0, 0, 0);
     }
     sceGuTexImage(0, t.tex_w, t.tex_h, t.tex_w, t.pixels);
+    sceGuTexFlush();
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
     sceGuTexFilter(GU_LINEAR, GU_LINEAR);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
@@ -122,11 +123,13 @@ bool plat_init(const char* window_title) {
 
     void* fbp0 = reinterpret_cast<void*>(0x000000);
     void* fbp1 = reinterpret_cast<void*>(BUF_WIDTH * PSP_H * 4);
+    void* zbp  = reinterpret_cast<void*>(BUF_WIDTH * PSP_H * 4 * 2);
 
     sceGuInit();
     sceGuStart(GU_DIRECT, g_list);
     sceGuDrawBuffer(GU_PSM_8888, fbp0, BUF_WIDTH);
     sceGuDispBuffer(PSP_W, PSP_H, fbp1, BUF_WIDTH);
+    sceGuDepthBuffer(zbp, BUF_WIDTH);
     sceGuOffset(2048 - (PSP_W / 2), 2048 - (PSP_H / 2));
     sceGuViewport(2048, 2048, PSP_W, PSP_H);
     sceGuScissor(0, 0, PSP_W, PSP_H);
@@ -278,9 +281,26 @@ void plat_draw_tex_region(int tex_id, int u, int v, int sw, int sh,
 }
 
 void plat_draw_text_screen(int sx, int sy, const char* text, uint32_t rgba, int scale) {
-    if (!text) return;
+    if (!text || !text[0]) return;
+    int pixel_count = 0;
+    for (const char* p = text; *p; ++p) {
+        unsigned char ch = static_cast<unsigned char>(*p);
+        if (ch >= 32 && ch <= 126) {
+            const uint8_t* glyph = FONT8X8_DATA[ch - 32];
+            for (int row = 0; row < 8; ++row) {
+                uint8_t bits = glyph[row];
+                for (int col = 0; col < 8; ++col) {
+                    if (bits & (0x80 >> col)) ++pixel_count;
+                }
+            }
+        }
+    }
+    if (pixel_count == 0) return;
+
     sceGuScissor(0, 0, PSP_W, PSP_H);
     sceGuDisable(GU_TEXTURE_2D);
+    ColorVertex2D* verts = static_cast<ColorVertex2D*>(sceGuGetMemory(size_t(pixel_count) * 2 * sizeof(ColorVertex2D)));
+    int idx = 0;
     int cx = sx;
     for (const char* p = text; *p; ++p) {
         unsigned char ch = static_cast<unsigned char>(*p);
@@ -290,18 +310,17 @@ void plat_draw_text_screen(int sx, int sy, const char* text, uint32_t rgba, int 
                 uint8_t bits = glyph[row];
                 for (int col = 0; col < 8; ++col) {
                     if (bits & (0x80 >> col)) {
-                        ColorVertex2D* v = static_cast<ColorVertex2D*>(sceGuGetMemory(2 * sizeof(ColorVertex2D)));
                         int16_t px = int16_t(cx + col * scale);
                         int16_t py = int16_t(sy + row * scale);
-                        v[0] = {rgba, px, py, 0, 0};
-                        v[1] = {rgba, int16_t(px + scale), int16_t(py + scale), 0, 0};
-                        sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, nullptr, v);
+                        verts[idx++] = {rgba, px, py, 0, 0};
+                        verts[idx++] = {rgba, int16_t(px + scale), int16_t(py + scale), 0, 0};
                     }
                 }
             }
         }
         cx += 8 * scale;
     }
+    sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, idx, nullptr, verts);
     sceGuEnable(GU_TEXTURE_2D);
     sceGuScissor(g_vp.x, g_vp.y, g_vp.x + g_vp.w, g_vp.y + g_vp.h);
 }
