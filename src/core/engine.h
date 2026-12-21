@@ -1,0 +1,294 @@
+#ifndef IWBTGR_ENGINE_H
+#define IWBTGR_ENGINE_H
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include "assets.h"
+#include "collision.h"
+#include "types.h"
+
+namespace iwbtgr {
+
+enum GameState {
+    STATE_TITLE = 0,
+    STATE_PLAYING = 1,
+    STATE_PAUSED = 2
+};
+
+struct SaveData {
+    uint32_t magic;       // 'IWBS'
+    uint32_t version;     // 3
+    int32_t diff;         // 0=Medium, 1=Hard, 2=Very Hard
+    int32_t deaths;
+    uint32_t ticks;
+    float px;
+    float py;
+    uint8_t valid;
+    uint8_t pad0;
+    int16_t room_id;
+    uint16_t boss_orbs;
+    uint16_t pad1;
+};
+
+struct RuntimeInstance {
+    uint32_t hex_id;
+    uint16_t obj_type;
+    int16_t sprite_id;
+    int16_t mask_id;
+    int16_t depth;
+    uint16_t flags;
+
+    float x, y;
+    float xstart, ystart;
+    float xprevious, yprevious;
+    float xscale, yscale;
+    float angle;
+    float hspeed, vspeed;
+    float image_index;
+    float image_speed;
+
+    int16_t warp_room_id;
+    int16_t param_i;
+    float warp_x, warp_y;
+    float warp_xhoff, warp_yvoff;
+    uint32_t trigger_target_hex;
+    uint16_t trigger_action_start;
+    uint16_t trigger_action_count;
+
+    bool exists;
+    bool active;
+    bool lock;
+    int alarm[4];
+    int timer;
+    int save_timer;
+    int target_tile_idx;
+    int sub_state;
+    int hp;
+    int max_hp;
+    int phase;
+    bool vulnerable;
+};
+
+struct PlayerState {
+    bool alive;
+    bool djump;
+    bool on_platform;
+    bool hang;
+    int walljump;
+    float x, y;
+    float xprevious, yprevious;
+    float hspeed, vspeed;
+    float xscale;
+    int sprite_id;
+    int old_sprite_id;
+    int mask_id;
+    float image_index;
+    float image_speed;
+};
+
+struct EnemyBullet {
+    bool active;
+    float x, y;
+    float hspeed, vspeed;
+    float angle;
+    int sprite_id;
+    float image_index;
+};
+
+struct BulletEntity {
+    bool active;
+    float x, y;
+    float hspeed;
+    int alarm0;
+    float image_index;
+};
+
+struct ParticleEntity {
+    bool active;
+    bool attached;
+    bool is_gib;
+    float x, y;
+    float hspeed, vspeed;
+    float gravity;
+    int sprite_id;
+    int frame_idx;
+    int depth;
+};
+
+struct RenderItem {
+    int16_t depth;
+    uint8_t kind; // 0 = tile, 1 = instance, 2 = player, 3 = bullet, 4 = particle
+    uint32_t index;
+};
+
+class GameEngine {
+public:
+    bool init(const std::string& assets_root, bool skip_title = false);
+    void shutdown();
+
+    void step(uint32_t buttons);
+    void render();
+
+    void set_display_mode(DisplayMode mode) { display_mode_ = mode; }
+    DisplayMode display_mode() const { return display_mode_; }
+
+    // Public accessors for --headless-test verification
+    GameState state() const { return state_; }
+    const PlayerState& player() const { return player_; }
+    int deaths() const { return deaths_; }
+    int active_bullets() const;
+    int active_particles() const;
+    float cam_x() const { return cam_x_; }
+    float cam_y() const { return cam_y_; }
+    const AssetManager& assets() const { return assets_; }
+    const RuntimeInstance* find_instance_by_hex(uint32_t hex_id) const;
+    RuntimeInstance* find_instance_by_hex_mut(uint32_t hex_id);
+    bool has_save() const { return save_.valid != 0; }
+    bool game_over_active() const { return game_over_active_; }
+    int diff() const { return diff_; }
+    int current_room_id() const { return current_room_id_; }
+    int save_room_id() const { return int(save_.room_id); }
+    uint16_t boss_orbs() const { return save_.boss_orbs; }
+    const RoomAsset& current_room() const { return room_asset_; }
+    int active_enemy_bullets() const;
+    bool tile_alive(size_t idx) const { return idx < tile_alive_.size() && tile_alive_[idx]; }
+
+    void start_new_game(int difficulty);
+    void start_boss_rush();
+    void load_from_save();
+    void restart_from_save();
+    bool change_room(int room_id, bool use_dest_x, float dest_x, bool use_dest_y, float dest_y,
+                     float xhoff = 0.0f, float yvoff = 0.0f, bool use_player_start_if_zero = true);
+    void set_player_pos_for_test(float x, float y);
+    void force_update_camera();
+    void destroy_instance(RuntimeInstance& inst);
+
+private:
+    bool load_room_by_id(int room_id);
+    void reset_room_instances();
+    void spawn_player(float x, float y);
+    void update_camera();
+    void step_title();
+    void step_paused();
+    void step_playing();
+    void step_player();
+    void step_bullets();
+    void step_enemy_bullets();
+    void step_instances();
+    void step_triggers();
+    void step_particles();
+    void execute_trigger_action(RuntimeInstance& trig, const TriggerActionData& act);
+    void fire_user0(RuntimeInstance& inst);
+
+    bool place_free(float x, float y) const;
+    void move_contact_solid(float dir_deg, float max_dist);
+    bool player_meets_flags(float x, float y, uint16_t flag_mask) const;
+    bool player_near_obj(float max_dist, uint16_t obj_type) const;
+    void player_jump();
+    void player_shoot();
+    void kill_player();
+    void save_game(float sx, float sy);
+    void load_save_file();
+    void write_save_file();
+    void emit_blood_burst(int count, float bx, float by, float base_vx, float base_vy);
+    void spawn_gib(int spr_id, float gx, float gy, float base_vx, float base_vy);
+
+    float rand_f(float lo, float hi);
+    uint32_t next_rng();
+
+    std::string assets_root_;
+    AssetManager assets_;
+    RoomAsset room_asset_;
+    int current_room_id_ = 0;
+    int warp_cooldown_ = 0;
+    std::vector<RuntimeInstance> instances_;
+    std::vector<bool> tile_alive_;
+    std::unordered_map<uint32_t, size_t> hex_to_idx_;
+    std::vector<RenderItem> render_queue_;
+
+    // Cached sprite IDs
+    int spr_mask_ = -1;
+    int spr_idle_ = -1;
+    int spr_run_ = -1;
+    int spr_jump_ = -1;
+    int spr_fall_ = -1;
+    int spr_sliding_ = -1;
+    int spr_bow_ = -1;
+    int spr_bullet_ = -1;
+    int spr_snifit_bullet_ = -1;
+    int spr_cherry_ = -1;
+    int spr_fireball_ = -1;
+    int spr_tyson_walk_ = -1;
+    int spr_tyson_punch_ = -1;
+    int spr_tyson_fireball_ = -1;
+    int spr_tyson_fall_ = -1;
+    int spr_tyson_getup_ = -1;
+    int spr_dracula_ = -1;
+    int spr_birdo2_ = -1;
+    int spr_birdo3_ = -1;
+    int spr_bowser_fire_ = -1;
+    int spr_kraidgief_walk_ = -1;
+    int spr_kraidgief_angry_ = -1;
+    int spr_kraidgief_debris_ = -1;
+    int spr_guy_stand_ = -1;
+    int spr_guy_jump_ = -1;
+    int spr_guy_walk_ = -1;
+    int spr_guy_shot_ = -1;
+    int spr_dragon_fire_ = -1;
+    int spr_blood_ = -1;
+    int spr_gib_head_ = -1;
+    int spr_gib_body_ = -1;
+    int spr_gib_arm_ = -1;
+    int spr_gib_foot_ = -1;
+    int spr_game_over_ = -1;
+
+    GameState state_ = STATE_TITLE;
+    DisplayMode display_mode_ = DISPLAY_LETTERBOX;
+    int diff_ = 0; // 0=Medium, 1=Hard, 2=Very Hard
+    int title_cursor_ = 0;
+    int pause_cursor_ = 0;
+    bool show_debug_ = false;
+
+    uint32_t buttons_ = 0;
+    uint32_t prev_buttons_ = 0;
+    uint32_t pressed_ = 0;
+    uint32_t released_ = 0;
+
+    PlayerState player_;
+    float spawn_x_ = 2577.0f;
+    float spawn_y_ = 1303.0f;
+    float cam_x_ = 0.0f;
+    float cam_y_ = 0.0f;
+
+    static const int MAX_BULLETS = 8;
+    static const int MAX_ENEMY_BULLETS = 32;
+    static const int MAX_PARTICLES = 280;
+    BulletEntity bullets_[MAX_BULLETS];
+    EnemyBullet enemy_bullets_[MAX_ENEMY_BULLETS];
+    ParticleEntity particles_[MAX_PARTICLES];
+    int particle_cursor_ = 0;
+
+    bool blood_emitting_ = false;
+    int blood_emit_timer_ = 0;
+    float blood_emit_x_ = 0.0f;
+    float blood_emit_y_ = 0.0f;
+
+    bool game_over_active_ = false;
+    int game_over_timer_ = 0;
+    int deaths_ = 0;
+    uint32_t ticks_ = 0;
+
+    int banner_timer_ = 0;
+    std::string banner_text_;
+    int saved_toast_timer_ = 0;
+
+    SaveData save_;
+    uint32_t rng_state_ = 0x12345678u;
+    int total_frames_ = 0;
+};
+
+} // namespace iwbtgr
+
+#endif // IWBTGR_ENGINE_H

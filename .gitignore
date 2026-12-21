@@ -1,0 +1,14 @@
+build/
+build_psp/
+dist/
+*.exe
+*.bmp
+*.png
+save.dat
+EBOOT.PBP
+PARAM.SFO
+*.prx
+*.elf
+*.o
+__pycache__/
+*.pyc

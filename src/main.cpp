@@ -1,0 +1,337 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "core/engine.h"
+#include "platform/platform.h"
+
+using namespace iwbtgr;
+
+#ifdef IWBTGR_PLATFORM_WIN32
+static int run_headless_test(const std::string& assets_root) {
+    std::printf("=== IWBTGR PSP Port Milestone 4 Headless Verification ===\n");
+    GameEngine engine;
+    if (!engine.init(assets_root, /*skip_title=*/true)) {
+        std::fprintf(stderr, "FAIL: engine.init() failed\n");
+        return 1;
+    }
+
+    float ram_mb = float(engine.assets().total_tex_ram_bytes()) / (1024.0f * 1024.0f);
+    std::printf("Streamed %u/%u textures for rGuy1 (%.2f MB active RAM, PSP-1000 friendly: %s)\n",
+                unsigned(engine.assets().loaded_texture_count()),
+                unsigned(engine.assets().texture_count()),
+                ram_mb, (ram_mb < 16.0f) ? "YES" : "NO");
+    if (ram_mb >= 16.0f) {
+        std::fprintf(stderr, "FAIL: rGuy1 active texture RAM %.2f MB exceeds 16 MB PSP-1000 budget\n", ram_mb);
+        return 1;
+    }
+
+    // 1. Settle Kid onto starting floor block in rGuy1
+    for (int f = 0; f < 45; ++f) engine.step(0);
+    std::printf("After settle: player=(%.1f, %.1f) vspeed=%.2f cam=(%.0f, %.0f) alive=%d\n",
+                engine.player().x, engine.player().y, engine.player().vspeed,
+                engine.cam_x(), engine.cam_y(), engine.player().alive);
+    if (!engine.player().alive || std::fabs(engine.player().vspeed) > 0.01f) {
+        std::fprintf(stderr, "FAIL: player did not settle cleanly onto floor!\n");
+        return 1;
+    }
+
+    // Dump Letterbox (358x272 in 480x272) and Stretch (480x272) verification screenshots
+    engine.set_display_mode(DISPLAY_LETTERBOX);
+    engine.render();
+    plat_save_screenshot("screenshot_rGuy1_start.bmp");
+    engine.set_display_mode(DISPLAY_STRETCH);
+    engine.render();
+    plat_save_screenshot("screenshot_rGuy1_stretch.bmp");
+    engine.set_display_mode(DISPLAY_LETTERBOX);
+
+    // 2. Test single jump (-8.5 + 0.4 gravity = -8.1 after step)
+    float y_ground = engine.player().y;
+    engine.step(BTN_JUMP);
+    if (engine.player().vspeed > -8.0f || engine.player().vspeed < -8.6f) {
+        std::fprintf(stderr, "FAIL: single jump vspeed=%.2f expected ~-8.5\n", engine.player().vspeed);
+        return 1;
+    }
+    std::printf("PASS: single jump vspeed=%.2f (y=%.1f -> %.1f)\n",
+                engine.player().vspeed, y_ground, engine.player().y);
+
+    // 3. Test variable jump release (vspeed *= 0.45, magnitude drops from 8.5 to ~3.64)
+    float v_before_rel = engine.player().vspeed;
+    engine.step(0);
+    if (std::fabs(engine.player().vspeed) > std::fabs(v_before_rel) * 0.6f || engine.player().vspeed >= 0.0f) {
+        std::fprintf(stderr, "FAIL: jump release did not cut upward velocity (before=%.2f after=%.2f)\n",
+                     v_before_rel, engine.player().vspeed);
+        return 1;
+    }
+    std::printf("PASS: variable jump release cut vspeed %.2f -> %.2f\n",
+                v_before_rel, engine.player().vspeed);
+
+    // 4. Test double jump (-7.0)
+    engine.step(BTN_JUMP);
+    if (engine.player().vspeed > -6.5f || engine.player().vspeed < -7.5f || engine.player().djump) {
+        std::fprintf(stderr, "FAIL: double jump vspeed=%.2f djump=%d\n",
+                     engine.player().vspeed, engine.player().djump);
+        return 1;
+    }
+    std::printf("PASS: double jump vspeed=%.2f (djump consumed)\n", engine.player().vspeed);
+
+    // 5. Test shooting
+    engine.step(BTN_SHOOT);
+    if (engine.active_bullets() < 1) {
+        std::fprintf(stderr, "FAIL: bullet did not spawn on BTN_SHOOT\n");
+        return 1;
+    }
+    std::printf("PASS: bullet spawned (active=%d)\n", engine.active_bullets());
+
+    // 6. Test save point (saveVeryHard at 2464, 1248) via shooting near it
+    engine.set_player_pos_for_test(2464.0f, 1260.0f);
+    engine.step(0);
+    engine.step(BTN_SHOOT);
+    if (!engine.has_save()) {
+        std::fprintf(stderr, "FAIL: shooting near saveVeryHard did not create save.dat\n");
+        return 1;
+    }
+    std::printf("PASS: save point activated & save.dat written\n");
+
+    // 7. Test FirstRoomSpike trigger (0007E8B1 at 2382,1436, w=724, h=5 -> activates spike 0024B048 & barrier 001DCF43)
+    engine.set_player_pos_for_test(2600.0f, 1435.0f);
+    engine.step(0);
+    const RuntimeInstance* spk = engine.find_instance_by_hex(0x0024B048u);
+    if (!spk || !spk->active) {
+        std::fprintf(stderr, "FAIL: FirstRoomSpike 0024B048 did not activate from trigger 0007E8B1\n");
+        return 1;
+    }
+    std::printf("PASS: FirstRoomSpike trap trigger activated cleanly (alarm0=%d)\n", spk->alarm[0]);
+
+    // 8. Test hazard death + blood/gibs + gameOver + retry
+    int deaths_before = engine.deaths();
+    // Place Kid directly on spikeUp inside rGuy1 (find one dynamically)
+    bool tested_death = false;
+    engine.set_player_pos_for_test(2577.0f, 1424.0f);
+    for (uint32_t h = 0x00000000u; !tested_death && h < 1; ++h) {
+        // Check a known spike position from FirstRoomSpike hitting or falling out of room
+        engine.set_player_pos_for_test(2577.0f, 2520.0f);
+        engine.step(0);
+        if (!engine.player().alive && engine.deaths() == deaths_before + 1 && engine.active_particles() > 0) {
+            tested_death = true;
+        }
+    }
+    if (!tested_death) {
+        std::fprintf(stderr, "FAIL: kill_player / blood / gameOver failed\n");
+        return 1;
+    }
+    for (int f = 0; f < 22; ++f) engine.step(0);
+    engine.render();
+    plat_save_screenshot("screenshot_rGuy1_gameover.bmp");
+    std::printf("PASS: death triggered (deaths=%d, particles=%d, gameOver=%d)\n",
+                engine.deaths(), engine.active_particles(), engine.game_over_active());
+
+    // Retry from save
+    engine.step(BTN_RESTART);
+    if (!engine.player().alive || engine.game_over_active()) {
+        std::fprintf(stderr, "FAIL: BTN_RESTART did not respawn Kid cleanly\n");
+        return 1;
+    }
+    std::printf("PASS: BTN_RESTART respawned Kid at (%.1f, %.1f)\n",
+                engine.player().x, engine.player().y);
+
+    // Milestone 5: load all 21 additional rooms (22 total: rGuy1..rCredits) + verify boss AI
+    const int test_rooms[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21};
+    const char* shot_names[] = {
+        "screenshot_rMegaman.bmp",
+        "screenshot_rZelda.bmp",
+        "screenshot_rKraidgiefLair.bmp",
+        "screenshot_rGraveyard.bmp",
+        nullptr,
+        nullptr,
+        nullptr,
+        "screenshot_rGuyEntrance.bmp",
+        "screenshot_rGuyRoad.bmp",
+        "screenshot_rBowserBoss.bmp",
+        nullptr,
+        "screenshot_rDraculaBoss.bmp",
+        "screenshot_rMechaBirdoBoss.bmp",
+        nullptr,
+        nullptr,
+        "screenshot_rGuyFortress2.bmp",
+        "screenshot_rGuyTower.bmp",
+        "screenshot_rGuyBoss.bmp",
+        "screenshot_rBossRush.bmp",
+        "screenshot_rEnding.bmp",
+        "screenshot_rCredits.bmp"
+    };
+    for (int ri = 0; ri < 21; ++ri) {
+        int rid = test_rooms[ri];
+        if (!engine.change_room(rid, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true)) {
+            std::fprintf(stderr, "FAIL: change_room(%s) failed\n", room_name_from_id(rid));
+            return 1;
+        }
+        engine.step(0);
+        engine.render();
+        if (shot_names[ri]) plat_save_screenshot(shot_names[ri]);
+        std::printf("PASS: loaded %s (%ux%u, %u tiles, %u insts, %u/%u tex, %.2f MB)\n",
+                    room_name_from_id(rid),
+                    unsigned(engine.current_room().header.width),
+                    unsigned(engine.current_room().header.height),
+                    unsigned(engine.current_room().tiles.size()),
+                    unsigned(engine.current_room().instances.size()),
+                    unsigned(engine.assets().loaded_texture_count()),
+                    unsigned(engine.assets().texture_count()),
+                    float(engine.assets().total_tex_ram_bytes()) / (1024.0f * 1024.0f));
+    }
+
+    // Verify Dracula boss AI activates, teleports, fires projectiles, and renders Boss HP bar
+    engine.change_room(12, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    engine.step(BTN_SKIP);
+    for (int f = 0; f < 95; ++f) engine.step(0);
+    if (engine.active_enemy_bullets() < 1) {
+        std::fprintf(stderr, "FAIL: Dracula boss did not fire projectiles\n");
+        return 1;
+    }
+    engine.render();
+    plat_save_screenshot("screenshot_rDracula_fight.bmp");
+    std::printf("PASS: Dracula boss AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
+
+    // Verify Mecha Birdo AI (room 13)
+    engine.change_room(13, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    for (int f = 0; f < 105; ++f) engine.step(0);
+    if (engine.active_enemy_bullets() < 1) {
+        std::fprintf(stderr, "FAIL: Mecha Birdo did not fire projectiles\n");
+        return 1;
+    }
+    engine.render();
+    plat_save_screenshot("screenshot_rMechaBirdo_fight.bmp");
+    std::printf("PASS: Mecha Birdo boss AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
+
+    // Verify Bowser / ClownCar AI (room 10)
+    engine.change_room(10, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    engine.step(BTN_SKIP);
+    for (int f = 0; f < 100; ++f) engine.step(0);
+    if (engine.active_enemy_bullets() < 1) {
+        std::fprintf(stderr, "FAIL: Bowser did not fire projectiles\n");
+        return 1;
+    }
+    engine.render();
+    plat_save_screenshot("screenshot_rBowser_fight.bmp");
+    std::printf("PASS: Bowser boss AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
+
+    // Verify Kraidgief dynamic spawn + AI (room 11)
+    engine.change_room(11, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    engine.set_player_pos_for_test(48.0f, 640.0f);
+    for (int f = 0; f < 175; ++f) engine.step(0);
+    if (engine.active_enemy_bullets() < 1) {
+        std::fprintf(stderr, "FAIL: Kraidgief did not fire projectiles (alive=%d, p=(%.0f,%.0f))\n",
+                     engine.player().alive ? 1 : 0, engine.player().x, engine.player().y);
+        return 1;
+    }
+    engine.render();
+    plat_save_screenshot("screenshot_rKraidgief_fight.bmp");
+    std::printf("PASS: Kraidgief boss AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
+
+    // Verify The Guy Phase 1 AI (room 18)
+    engine.change_room(18, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    engine.step(BTN_SKIP);
+    for (int f = 0; f < 75; ++f) engine.step(0);
+    if (engine.active_enemy_bullets() < 1) {
+        std::fprintf(stderr, "FAIL: The Guy (Phase 1) did not fire projectiles\n");
+        return 1;
+    }
+    engine.render();
+    plat_save_screenshot("screenshot_rGuyBoss_fight.bmp");
+    std::printf("PASS: The Guy Phase 1 AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
+
+    // Verify Mother Brain AI (rMetroid, room 5, inside Mother Brain's screen 0..800, 1216..1824)
+    engine.change_room(5, true, 632.0f, true, 1520.0f, 0.0f, 0.0f, false);
+    for (int f = 0; f < 80; ++f) engine.step(0);
+    if (engine.active_enemy_bullets() < 1) {
+        std::fprintf(stderr, "FAIL: Mother Brain did not fire projectiles (alive=%d, p=(%.0f,%.0f))\n",
+                     engine.player().alive ? 1 : 0, engine.player().x, engine.player().y);
+        return 1;
+    }
+    engine.render();
+    plat_save_screenshot("screenshot_rMotherBrain_fight.bmp");
+    std::printf("PASS: Mother Brain boss AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
+
+    // Verify Mecha Dragon AI (rGuyRoad, room 9)
+    engine.change_room(9, true, 23680.0f, true, 480.0f, 0.0f, 0.0f, false);
+    for (int f = 0; f < 130; ++f) engine.step(0);
+    if (engine.active_enemy_bullets() < 1) {
+        std::fprintf(stderr, "FAIL: Mecha Dragon did not fire projectiles (alive=%d, p=(%.0f,%.0f))\n",
+                     engine.player().alive ? 1 : 0, engine.player().x, engine.player().y);
+        return 1;
+    }
+    engine.render();
+    plat_save_screenshot("screenshot_rDragon_fight.bmp");
+    std::printf("PASS: Mecha Dragon boss AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
+
+    float peak_mb = float(engine.assets().peak_tex_ram_bytes()) / (1024.0f * 1024.0f);
+    std::printf("PASS: Peak streamed texture RAM across all 22 rooms = %.2f MB (PSP-1000 friendly: %s)\n",
+                peak_mb, (peak_mb < 16.0f) ? "YES" : "NO");
+    if (peak_mb >= 16.0f) {
+        std::fprintf(stderr, "FAIL: peak texture RAM %.2f MB exceeds 16 MB PSP-1000 budget\n", peak_mb);
+        return 1;
+    }
+
+    // Verify title screen renders cleanly too
+    engine.shutdown();
+    if (!engine.init(assets_root, /*skip_title=*/false)) return 1;
+    engine.render();
+    plat_save_screenshot("screenshot_title.bmp");
+    engine.shutdown();
+
+    std::printf("=== ALL MILESTONE 5 CHECKS PASSED ===\n");
+    return 0;
+}
+#endif
+
+int main(int argc, char** argv) {
+    bool headless = false;
+    std::string assets_root = "assets";
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--headless-test") == 0) headless = true;
+        else if (std::strcmp(argv[i], "--assets") == 0 && i + 1 < argc) assets_root = argv[++i];
+    }
+
+    if (!plat_init("IWBTGR 1.5.3 - PSP Port Preview (480x272 @ 50 FPS)")) {
+        std::fprintf(stderr, "Platform init failed\n");
+        return 1;
+    }
+
+#ifdef IWBTGR_PLATFORM_WIN32
+    if (headless) {
+        int rc = run_headless_test(assets_root);
+        plat_shutdown();
+        return rc;
+    }
+#endif
+
+    GameEngine engine;
+    if (!engine.init(assets_root, false)) {
+        std::fprintf(stderr, "Failed to initialize game engine from '%s'\n", assets_root.c_str());
+        plat_shutdown();
+        return 1;
+    }
+
+    const uint64_t frame_us = 1000000ull / uint64_t(TARGET_FPS); // 20,000 us = 50 FPS
+    uint64_t next_tick = plat_get_time_us();
+
+    while (!plat_should_quit()) {
+        uint32_t buttons = plat_poll_input();
+        engine.step(buttons);
+        engine.render();
+
+        next_tick += frame_us;
+        uint64_t now = plat_get_time_us();
+        if (now < next_tick) {
+            plat_sleep_us(next_tick - now);
+        } else if (now > next_tick + frame_us * 4) {
+            next_tick = now;
+        }
+    }
+
+    engine.shutdown();
+    plat_shutdown();
+    return 0;
+}

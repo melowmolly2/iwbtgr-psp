@@ -1,0 +1,41 @@
+name: Build PSP EBOOT.PBP
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-psp:
+    runs-on: ubuntu-latest
+    container:
+      image: pspdev/pspdev:latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure with psp-cmake
+        run: |
+          mkdir -p build_psp
+          cd build_psp
+          psp-cmake ..
+
+      - name: Build EBOOT.PBP
+        run: |
+          cmake --build build_psp -j$(nproc)
+
+      - name: Package PSP release folder
+        run: |
+          mkdir -p dist/IWBTGR
+          cp build_psp/EBOOT.PBP dist/IWBTGR/
+          cp -r assets dist/IWBTGR/assets
+          if [ -d data ]; then cp -r data dist/IWBTGR/data; fi
+          ls -lh dist/IWBTGR/
+
+      - name: Upload IWBTGR-PSP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IWBTGR-PSP
+          path: dist/IWBTGR/
