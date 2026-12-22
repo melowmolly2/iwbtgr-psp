@@ -1,96 +1,64 @@
-# IWBTGR 1.5.3 Native C++ PSP Port — Milestone 5 (All 22 Rooms + All 8 Bosses + PSP-1000 Streaming)
+# I Wanna Be The Guy: Remastered v1.5.3 — Native PSP Port
 
-A native C++14 port of **I Wanna Be The Guy: Remastered v1.5.3** targeting the Sony PlayStation Portable (`pspsdk` / `pspgu`), with a built-in Windows PSP-accurate preview build (`480×272 @ 50 FPS`) so you can play and test immediately without installing `pspdev` first.
+An unofficial native C++14 PlayStation Portable (`pspsdk` / `pspgu` / `pspaudio`) port of **I Wanna Be The Guy: Remastered v1.5.3**, targeting PSP-1000/2000/3000 hardware and **PPSSPP**, plus a Windows PSP-accurate preview build (`480×272 @ 50 FPS`).
 
----
+## Download & Play (Prebuilt `EBOOT.PBP`)
 
-## What's Working in Milestone 5
-- **Full-Game Asset & Level Compiler (`tools/convert_assets.py`)**
-  - Converts **221 sprites** (654 frames, 193.7 KB 1-bit pixel-perfect collision masks), backgrounds, and **all 22 playable/ending rooms** (`rGuy1` → `rGuyBoss`, plus `rBossRush`, `rEnding`, `rCredits`) into PSP GU–compliant binary assets.
-  - **Lazy Per-Room Texture Streaming**: Only textures used by the active room + core Kid/FX/boss sprites are resident in RAM at any time (old textures are freed before new ones load), cutting peak texture RAM across all 19 rooms from 16.20 MB down to **10.11 MB** (4.70–8.22 MB in most rooms — fully **PSP-1000 32 MB RAM** friendly!).
-- **Core C++14 Engine (`src/core/`)**
-  - Faithful 50 FPS Kid movement, jump (`-8.5`), variable jump release (`×0.45`), double-jump (`-7.0`), wall-sliding/wall-jumping (`WalljumpL`/`R` & `WeirdYellowWallL`/`R`), shooting (4 active bullets), pixel-perfect spike/cherry hitboxes, `bloodEmitter` + gibs + `gameOver` overlay, `cameraHard` screen transitions, and `save.dat` v3 persistence (`room_id` + `boss_orbs` bitmask).
-  - Working cross-room, intra-room, offset (`warpXhoff`/`warpYvoff`), and orb-gated `BossTeleporter` warps across all 19 rooms.
-  - **All 8 playable boss fights** with HP bars, bullet damage, phase transitions, orb unlocks, and exit warps:
-    - **Mike Tyson** (`rGuy1`, 3 phases, uppercut/floor-smash/fireball volley, `ORB_TYSON`)
-    - **Dracula** (`rDraculaBoss`, 39 HP, 7-column teleport, apple volley, fireball rain, aimed fan, `ORB_DRACULA`)
-    - **Mecha Birdo** (`rMechaBirdoBoss`, 3 phases / 15 HP, vertical oscillation, projectile/laser/aimed fan, `ORB_BIRDO`)
-    - **Bowser / Clown Car** (`rBowserBoss`, 2 phases / 24 HP, horizontal sweep, fireballs + 3-way spread, `ORB_BOWSER`)
-    - **Kraidgief** (`rKraidgiefBoss`, 25 HP, dynamic pit-rise intro, arena floor patrol, debris volleys, `ORB_KRAIDGIEF`)
-    - **Mother Brain** (`rMetroid`, 35 HP, aimed Rinkas/fireballs + phase-2 3-way spread, `ORB_MOTHER`)
-    - **Mecha Dragon** (`rGuyRoad`, 28 HP, swoop-in intro, sine-wave hover patrol, 3-way `sprDragonFire` volleys, `ORB_DRAGON`)
-    - **The Guy** (`rGuyBoss`, Phase 1 `GuyFirst` 18 HP → floor drop → Phase 2 `GuyHead` 24 HP, `ORB_GUY` → `rEnding`)
-  - All 5 overworld skyboxes (`GuySkybox`, `KraidSkybox`, `GraveyardSkybox`, `FactorySkybox`, `CastlevaniaSkybox`) and stage gimmicks (`FirstRoomSpike`/`Barrier`/`SpikeWall`, `FallingSpike`/`10frame`/`10frameUp`, `CycleSpikeUp`/`Down`, `GuyPlatform`, `KumoPlatform`, `movingPlatform`, `RealYoku`/`Controller`, `SnifitCannon` + enemy bullets, `blockTrapDestructible` tile removal, `deliciousFruit`, `objWater2`).
-  - Live **Letterbox (`358×272`) ↔ Stretch (`480×272`)** display toggle and **Boss Rush** shortcut on the Title and Pause menus.
-  - **Audio Backend (`pspaudio` / Win32 `winmm`)**: Ready-to-use SFX (`jump`, `djump`, `shoot`, `death`, `save`, `tysonhitted`) and per-room BGM hooks; silently no-ops when `data/` is absent and plays automatically when `data/sounds/*.wav` and `data/music/*.wav/.mp3/.ogg` are placed next to the executable.
-- **Native PSP GU Backend (`src/platform/psp_platform.cpp`)**
-  - 333 MHz clock, double-buffered `512×272` RGBA8888 eDRAM framebuffers, `GU_PSM_T8` CLUT & `GU_PSM_8888` texture binding, `GU_SPRITES` 2D fast path, analog stick + D-pad input, HOME button exit callback.
-- **Win32 PSP Preview (`iwbtgr_psp_preview.exe`)**
-  - Renders the exact `480×272` PSP framebuffer scaled 2× (`960×544`) with identical viewport/letterbox math.
-  - Includes `--headless-test` automated verification.
+Grab the latest ready-to-play **`IWBTGR-PSP.zip`** from the **[Releases](https://github.com/melowmolly2/iwbtgr-psp/releases)** page:
 
----
+1. Extract **`IWBTGR-PSP.zip`** so `EBOOT.PBP`, `assets/`, and `data/` sit together inside `IWBTGR/`.
+2. **PPSSPP**: Open `IWBTGR/EBOOT.PBP` directly (or drop the `IWBTGR/` folder into `memstick/PSP/GAME/`).
+3. **Real PSP (CFW)**: Copy `IWBTGR/` to `ms0:/PSP/GAME/IWBTGR/` and launch from **Game → Memory Stick**.
+
+## Features
+
+- **All 22 Main Rooms & Ending Sequence**: `rGuy1` through `rGuyBoss`, plus `rBossRush`, `rEnding`, and `rCredits` compiled from the GM8.2 source (`222` sprites, `656` frames, 1-bit pixel-perfect collision masks).
+- **PSP-1000 Friendly Memory**: Lazy per-room texture streaming frees unused textures before loading new ones, keeping peak texture RAM at **11.49 MB** across all 22 rooms (well under the 16 MB PSP-1000 budget).
+- **Faithful 50 FPS Kid Physics & Saves**: Exact jump (`-8.5`), variable jump release (`×0.45`), double-jump (`-7.0`), wall-sliding/wall-jumping, 4-bullet shooting, pixel-perfect spike/cherry hitboxes, blood/gibs, and `save.dat` persistence (room + boss orbs).
+- **All 8 Playable Bosses** (plus Boss Rush shortcut in the Title & Pause menus):
+  - **Mike Tyson** (`rGuy1`), **Dracula** (`rDraculaBoss`), **Mecha Birdo** (`rMechaBirdoBoss`), **Bowser / Clown Car** (`rBowserBoss`), **Kraidgief** (`rKraidgiefBoss`), **Mother Brain** (`rMetroid`), **Mecha Dragon** (`rGuyRoad`), and **The Guy** (`rGuyBoss`).
+- **Threaded PSP Audio Mixer**: Streams looping `.ogg` background music via `libvorbisfile` and mixes up to 8 simultaneous 44.1 kHz `.wav` SFX voices via `pspaudio`.
+- **PSP GU Renderer**: 333 MHz clock, double-buffered `512×272` RGBA8888 eDRAM framebuffers, 64px-sliced `GU_SPRITES`, and live **Letterbox (`358×272`) ↔ Stretch (`480×272`)** toggle.
 
 ## Controls
 
 | Action | PSP | Windows Preview |
 | :--- | :--- | :--- |
 | Move | D-Pad / Analog Stick | Arrow Keys |
-| Jump / Confirm | `X` (Cross) | `Z` or `Shift` |
+| Jump / Confirm | `×` (Cross) | `Z` or `Shift` |
 | Shoot | `□` (Square) | `X` |
 | Retry from Save | `△` (Triangle) or `L` | `R` |
+| Skip Boss Intro | `○` (Circle) | `S` |
 | Pause / Menu | `START` | `Esc` or `Enter` |
 | Toggle Aspect (358×272 / 480×272) | `SELECT` | `F2` |
 | Toggle Debug HUD | `R` | `F3` |
 
----
+## Building from Source
 
-## Playing the Windows Preview Right Now
+### GitHub Actions (No Local Toolchain Needed)
+Pushing to `main` or a `v*` tag automatically builds `EBOOT.PBP` inside `pspdev/pspdev:latest` via `.github/workflows/build-psp.yml` and publishes `IWBTGR-PSP.zip` to Releases.
+
+### Local PSP Build (Docker or WSL2)
+```bash
+# Docker
+docker run --rm -v "$(pwd)":/src -w /src pspdev/pspdev:latest bash -c "./build_psp.sh"
+
+# WSL2 / Linux with PSPDEV installed
+chmod +x build_psp.sh && ./build_psp.sh
+```
+
+### Local Windows Preview & Headless Tests (MinGW `g++`)
 ```bat
-cd iwbtgr-psp
 build_win32.bat
 iwbtgr_psp_preview.exe
-```
-Run automated checks:
-```bat
 iwbtgr_psp_preview.exe --headless-test
 ```
 
----
+## Credits & Disclaimer
 
-## Compiling the Real PSP `EBOOT.PBP` (for PPSSPP or PSP Hardware)
-`pspdev` does not ship native Windows binaries; build inside **WSL (Ubuntu)** or **Docker**:
+This is an unofficial, non-commercial fan port to the PlayStation Portable. All original game design, artwork, audio, and level content belong to their respective creators:
 
-### Option A: WSL (Ubuntu)
-1. In an Administrator PowerShell:
-   ```powershell
-   wsl --install
-   ```
-   Reboot if prompted and open Ubuntu.
-2. Install `pspdev` inside Ubuntu:
-   ```bash
-   sudo apt-get update && sudo apt-get install -y build-essential cmake pkgconf libreadline8 libusb-0.1 libgpgme11 libarchive-tools fakeroot wget python3 python3-pil
-   wget https://github.com/pspdev/pspdev/releases/latest/download/pspdev-ubuntu-latest-x86_64.tar.gz
-   tar -xzf pspdev-ubuntu-latest-x86_64.tar.gz -C "$HOME"
-   export PSPDEV="$HOME/pspdev"
-   export PATH="$PATH:$PSPDEV/bin"
-   ```
-3. Build `EBOOT.PBP`:
-   ```bash
-   cd "/mnt/d/Download/Compressed/IWBTGR Source 1.5.3 (1)/iwbtgr-psp"
-   chmod +x build_psp.sh
-   ./build_psp.sh
-   ```
-4. Copy `dist-psp/IWBTGR/` to your PSP at `ms0:/PSP/GAME/IWBTGR/` (or open `dist-psp/IWBTGR/EBOOT.PBP` in **PPSSPP**).
-
-### Option B: Docker
-```bash
-docker run --rm -v "$(pwd)":/src -w /src pspdev/pspdev:latest bash -c "./build_psp.sh"
-```
-
----
-
-## Milestone Roadmap
-- **Milestone 1 (Done):** Asset/room compiler, core engine, Kid physics, pixel masks, `rGuy1` (24 screens), triggers, saves, Win32 preview, native PSP GU backend.
-- **Milestone 2 (Next):** Remaining overworld rooms (`rMegaman`, `rZelda`, `rKraidgiefLair`, `rGraveyard`, `rMetroid`, `rFactoryOutskirts`, `rCastlevania`), audio layer once `data/` `.wav`/`.ogg` files are supplied.
-- **Milestone 3:** Boss fights (`Tyson`, `Bowser`, `Kraidgief`, `Dracula`, `MechaBirdo`, `Mother`, `The Guy`), extra modes, credits, and real-hardware PSP-1000/2000/3000 verification.
+- **I Wanna Be The Guy** — created by **Kayin (Michael O'Reilly)**.
+- **I Wanna Be The Guy: Remastered v1.5.3** — created by **Cherry Treehouse** ([Discord](https://discord.gg/CQjEKR6ExN)).
+- **Remaster Base & Tooling** — built on the **Yuuutu Engine** in GameMaker 8.2 and `gm8x_fix` by **skyfloogle** ([github.com/skyfloogle/gm8x_fix](https://github.com/skyfloogle/gm8x_fix)).
+- **PSP Toolchain & Libraries** — built with **pspdev / pspsdk** and **Xiph.Org libogg / libvorbis**.
