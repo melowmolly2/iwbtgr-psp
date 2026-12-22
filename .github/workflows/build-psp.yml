@@ -3,8 +3,12 @@ name: Build PSP EBOOT.PBP
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-psp:
@@ -42,3 +46,36 @@ jobs:
         with:
           name: IWBTGR-PSP
           path: dist/IWBTGR/
+
+  publish-release:
+    needs: build-psp
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download IWBTGR-PSP artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: IWBTGR-PSP
+          path: release_pkg/IWBTGR
+
+      - name: Zip release package
+        run: |
+          cd release_pkg
+          zip -r ../IWBTGR-PSP.zip IWBTGR
+          ls -lh ../IWBTGR-PSP.zip
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && format('IWBTGR PSP {0}', github.ref_name) || 'IWBTGR PSP (Latest Build)' }}
+          body: |
+            Native PSP port of **I Wanna Be The Guy: Remastered v1.5.3** (all 22 rooms + 8 bosses, PSP-1000/2000/3000 & PPSSPP).
+
+            ### How to Play
+            1. Download and extract **`IWBTGR-PSP.zip`**.
+            2. **PPSSPP**: Open `IWBTGR/EBOOT.PBP` directly.
+            3. **Real PSP (CFW)**: Copy the `IWBTGR/` folder to `ms0:/PSP/GAME/IWBTGR/`.
+          make_latest: true
+          files: IWBTGR-PSP.zip
