@@ -21,6 +21,10 @@ float GameEngine::rand_f(float lo, float hi) {
 
 bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     assets_root_ = assets_root;
+    while (!assets_root_.empty() &&
+           (assets_root_.back() == '/' || assets_root_.back() == '\\')) {
+        assets_root_.pop_back();
+    }
     if (!assets_.load_sprites(assets_root_)) {
         std::fprintf(stderr, "Engine init failed: sprites\n");
         return false;
@@ -60,6 +64,8 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     spr_gib_arm_ = assets_.find_sprite("sprGibsArm");
     spr_gib_foot_ = assets_.find_sprite("sprGibsFoot");
     spr_game_over_ = assets_.find_sprite("sprGameOver");
+    spr_first_room_barrier_ = assets_.find_sprite("sprGuySpikeTrapBarrier");
+    if (spr_snifit_bullet_ < 0) spr_snifit_bullet_ = spr_cherry_;
 
     if (spr_mask_ < 0 || spr_idle_ < 0 || spr_run_ < 0 || spr_jump_ < 0 || spr_fall_ < 0) {
         std::fprintf(stderr, "Engine init failed: missing required player sprites\n");
@@ -69,20 +75,25 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     std::string data_root = "data";
     save_path_ = SAVE_FILENAME;
     if (assets_root_.size() > 6 &&
-        assets_root_.compare(assets_root_.size() - 6, 6, "assets") == 0) {
+        assets_root_.compare(assets_root_.size() - 6, 6, "assets") == 0 &&
+        (assets_root_[assets_root_.size() - 7] == '/' ||
+         assets_root_[assets_root_.size() - 7] == '\\')) {
         std::string base = assets_root_.substr(0, assets_root_.size() - 6);
         data_root = base + "data";
         save_path_ = base + SAVE_FILENAME;
     }
     plat_audio_init(data_root);
 
+    std::memset(&save_, 0, sizeof(save_));
+    load_save_file();
+    boss_orbs_ = 0;
+    boss_rush_mode_ = false;
+    session_has_save_ = false;
+
     if (!load_room_by_id(0)) {
         std::fprintf(stderr, "Engine init failed: rGuy1\n");
         return false;
     }
-
-    std::memset(&save_, 0, sizeof(save_));
-    load_save_file();
 
     reset_room_instances();
     spawn_player(spawn_x_, spawn_y_);
@@ -91,6 +102,9 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     if (skip_title) {
         state_ = STATE_PLAYING;
         diff_ = 0;
+        boss_rush_mode_ = false;
+        boss_orbs_ = 0;
+        session_has_save_ = false;
         reset_room_instances();
         spawn_player(spawn_x_, spawn_y_);
         update_camera();
@@ -117,6 +131,7 @@ bool GameEngine::load_room_by_id(int room_id) {
         spr_blood_, spr_gib_head_, spr_gib_body_, spr_gib_arm_, spr_gib_foot_, spr_game_over_
     };
     if (room_id == 0) {
+        extra_sprs.push_back(spr_first_room_barrier_);
         extra_sprs.push_back(spr_tyson_walk_);
         extra_sprs.push_back(spr_tyson_punch_);
         extra_sprs.push_back(spr_tyson_fireball_);
@@ -190,11 +205,9 @@ bool GameEngine::change_room(int room_id, bool use_dest_x, float dest_x, bool us
     } else {
         if (xhoff != 0.0f) nx = prev_x + xhoff;
         else if (use_dest_x) nx = dest_x;
-        else if (room_id != current_room_id_) nx = spawn_x_;
 
         if (yvoff != 0.0f) ny = prev_y + yvoff;
         else if (use_dest_y) ny = dest_y;
-        else if (room_id != current_room_id_) ny = spawn_y_;
     }
 
     // Clamp into room bounds gently so transitions from adjacent screens never drop outside
@@ -224,6 +237,7 @@ bool GameEngine::change_room(int room_id, bool use_dest_x, float dest_x, bool us
     update_camera();
     banner_text_ = std::string("ROOM: ") + room_name_from_id(current_room_id_);
     banner_timer_ = 75;
+    room_changed_ = true;
     return true;
 }
 
@@ -284,7 +298,7 @@ void GameEngine::reset_room_instances() {
         if (inst.obj_type == OBJ_JUMP_REFRESHER) inst.exists = false; // Boshy only
         if (inst.obj_type == OBJ_DELICIOUS_FRUIT) inst.image_speed = 0.2f; // mmf_animspeed(20)
         if (inst.obj_type == OBJ_FIRST_ROOM_BARRIER) {
-            inst.sprite_id = assets_.find_sprite("sprGuySpikeTrapBarrier");
+            inst.sprite_id = int16_t(spr_first_room_barrier_);
             inst.image_speed = 0.0f;
             inst.alarm[2] = 3;
         }
@@ -308,6 +322,10 @@ void GameEngine::reset_room_instances() {
                 }
             }
         }
+        if (inst.obj_type == OBJ_TYSON_BRICK) {
+            // Inherits blockTrapDestructible in GM8.2 which spawns a solid collision block
+            inst.flags |= FLAG_SOLID | FLAG_BLOCK;
+        }
         if (inst.obj_type == OBJ_REAL_YOKU) {
             inst.image_speed = 0.0f;
             inst.image_index = 0.0f;
@@ -319,14 +337,14 @@ void GameEngine::reset_room_instances() {
             inst.sub_state = 0; // use_sequel
         }
         if (inst.obj_type == OBJ_TYSON_DOOR) {
-            if (save_.boss_orbs & ORB_TYSON) {
+            if (boss_orbs_ & ORB_TYSON) {
                 inst.exists = false;
             } else {
                 inst.flags |= FLAG_SOLID;
             }
         }
         if (inst.obj_type == OBJ_TYSON) {
-            if (save_.boss_orbs & ORB_TYSON) {
+            if (boss_orbs_ & ORB_TYSON) {
                 inst.exists = false;
             } else {
                 inst.xscale = 6.0f;
@@ -339,14 +357,18 @@ void GameEngine::reset_room_instances() {
             }
         }
         if (inst.obj_type == OBJ_DRACULA_INTRO) {
-            inst.hp = 39;
-            inst.max_hp = 39;
-            inst.phase = 0;
-            inst.sub_state = 0; // 0=intro, 1=active fight
-            inst.vulnerable = false;
+            if (boss_orbs_ & ORB_DRACULA) {
+                inst.exists = false;
+            } else {
+                inst.hp = 39;
+                inst.max_hp = 39;
+                inst.phase = 0;
+                inst.sub_state = 0; // 0=intro, 1=active fight
+                inst.vulnerable = false;
+            }
         }
         if (inst.obj_type == OBJ_MECHA_BIRDO) {
-            if (save_.boss_orbs & ORB_BIRDO) {
+            if (boss_orbs_ & ORB_BIRDO) {
                 inst.exists = false;
             } else {
                 inst.x = 1068.0f;
@@ -360,13 +382,13 @@ void GameEngine::reset_room_instances() {
                 inst.phase = 1;
                 inst.sub_state = 1; // 1=fight, 2=falling KO
                 inst.vulnerable = true;
-                inst.timer = 0;
-                inst.alarm[0] = 100;
+                inst.timer = 100;
+                inst.alarm[0] = -1;
                 inst.param_i = -1; // vertical dir
             }
         }
         if (inst.obj_type == OBJ_CLOWN_CAR) {
-            if (save_.boss_orbs & ORB_BOWSER) {
+            if (boss_orbs_ & ORB_BOWSER) {
                 inst.exists = false;
             } else {
                 inst.x = 672.0f;
@@ -386,7 +408,7 @@ void GameEngine::reset_room_instances() {
             }
         }
         if (inst.obj_type == OBJ_GUY_FIRST) {
-            if (save_.boss_orbs & ORB_GUY) {
+            if (boss_orbs_ & ORB_GUY) {
                 inst.exists = false;
             } else {
                 inst.xscale = -1.0f;
@@ -401,17 +423,21 @@ void GameEngine::reset_room_instances() {
             }
         }
         if (inst.obj_type == OBJ_GUY_HEAD) {
-            inst.xscale = 40.0f;
-            inst.yscale = 40.0f;
-            inst.hp = 24;
-            inst.max_hp = 24;
-            inst.phase = 0;
-            inst.sub_state = 0; // activated when GuyFirst falls
-            inst.vulnerable = false;
-            inst.timer = 0;
+            if (boss_orbs_ & ORB_GUY) {
+                inst.exists = false;
+            } else {
+                inst.xscale = 40.0f;
+                inst.yscale = 40.0f;
+                inst.hp = 24;
+                inst.max_hp = 24;
+                inst.phase = 0;
+                inst.sub_state = 0; // activated when GuyFirst falls
+                inst.vulnerable = false;
+                inst.timer = 0;
+            }
         }
         if (inst.obj_type == OBJ_MOTHER_BRAIN) {
-            if (save_.boss_orbs & ORB_MOTHER) {
+            if (boss_orbs_ & ORB_MOTHER) {
                 inst.exists = false;
             } else {
                 inst.hp = 35;
@@ -424,7 +450,7 @@ void GameEngine::reset_room_instances() {
             }
         }
         if (inst.obj_type == OBJ_DRAGON) {
-            if (save_.boss_orbs & ORB_DRAGON) {
+            if (boss_orbs_ & ORB_DRAGON) {
                 inst.exists = false;
             } else {
                 inst.xscale = 3.0f;
@@ -436,6 +462,18 @@ void GameEngine::reset_room_instances() {
                 inst.vulnerable = false;
                 inst.timer = 0;
                 inst.image_speed = 0.2f;
+            }
+        }
+        if (current_room_id_ == 8 && inst.hex_id == 0x000E067Cu) {
+            // EntranceTele in rGuyEntrance (requires the 6 main boss orbs)
+            const uint16_t required_orbs = ORB_TYSON | ORB_MOTHER | ORB_BOWSER |
+                                           ORB_BIRDO | ORB_DRACULA | ORB_KRAIDGIEF;
+            inst.xscale = 370.0f / 16.0f;
+            inst.flags |= FLAG_WARP;
+            if ((boss_orbs_ & required_orbs) == required_orbs) {
+                inst.warp_room_id = 9; // rGuyRoad
+            } else {
+                inst.warp_room_id = -1;
             }
         }
         if (inst.obj_type == OBJ_PLAYER_SIGN) {
@@ -457,7 +495,7 @@ void GameEngine::reset_room_instances() {
                 case 7: req_orb = ORB_GUY;       unlocked_frame = 8; dest_room = 17; dx = 736.0f;  dy = 416.0f; break;
                 default: break;
             }
-            if (req_orb != 0 && (save_.boss_orbs & req_orb)) {
+            if (req_orb != 0 && (boss_orbs_ & req_orb)) {
                 inst.image_index = float(unlocked_frame);
                 inst.warp_room_id = int16_t(dest_room);
                 inst.warp_x = dx;
@@ -484,7 +522,7 @@ void GameEngine::reset_room_instances() {
                 case 9: req_orb = ORB_DRAGON;    active_frame = 4; dest_room = 9;  dx = 23392.0f; dy = 448.0f;  break;
                 default: break;
             }
-            if (req_orb != 0 && !(save_.boss_orbs & req_orb)) {
+            if (req_orb != 0 && !(boss_orbs_ & req_orb)) {
                 inst.image_index = float(active_frame);
                 inst.warp_room_id = int16_t(dest_room);
                 inst.warp_x = dx;
@@ -507,7 +545,7 @@ void GameEngine::reset_room_instances() {
     }
 
     // Spawn Kraidgief dynamically in rKraidgiefBoss (room 11) if orb not yet earned
-    if (current_room_id_ == 11 && !(save_.boss_orbs & ORB_KRAIDGIEF)) {
+    if (current_room_id_ == 11 && !(boss_orbs_ & ORB_KRAIDGIEF)) {
         RuntimeInstance kg;
         std::memset(&kg, 0, sizeof(kg));
         kg.hex_id = 0xBEEF0001u;
@@ -536,6 +574,36 @@ void GameEngine::reset_room_instances() {
         kg.timer = 0;
         hex_to_idx_[kg.hex_id] = instances_.size();
         instances_.push_back(kg);
+    }
+
+    // Spawn solid invisible cloud floor in rMechaBirdoBoss (room 13) so Kid doesn't fall into blockKill
+    if (current_room_id_ == 13) {
+        int block_sid = assets_.find_sprite("sprBlock");
+        if (block_sid >= 0) {
+            RuntimeInstance fl;
+            std::memset(&fl, 0, sizeof(fl));
+            fl.hex_id = 0xBEEF0002u;
+            fl.obj_type = OBJ_BLOCK;
+            fl.sprite_id = int16_t(block_sid);
+            fl.mask_id = -1;
+            fl.depth = 10;
+            fl.flags = FLAG_SOLID | FLAG_BLOCK;
+            fl.x = 0.0f;
+            fl.y = 544.0f;
+            fl.xstart = fl.x;
+            fl.ystart = fl.y;
+            fl.xprevious = fl.x;
+            fl.yprevious = fl.y;
+            fl.xscale = 25.0f;
+            fl.yscale = 1.0f;
+            fl.warp_room_id = -1;
+            fl.exists = true;
+            fl.active = true;
+            for (int a = 0; a < 4; ++a) fl.alarm[a] = -1;
+            fl.target_tile_idx = -1;
+            hex_to_idx_[fl.hex_id] = instances_.size();
+            instances_.push_back(fl);
+        }
     }
 
     for (int i = 0; i < MAX_BULLETS; ++i) bullets_[i].active = false;
@@ -603,6 +671,9 @@ void GameEngine::load_save_file() {
     if (tmp.magic == SAVE_MAGIC && (tmp.version >= 1 && tmp.version <= 3) && tmp.valid) {
         if (tmp.version == 1) tmp.room_id = 0;
         if (tmp.version < 3) tmp.boss_orbs = 0;
+        if (tmp.diff < 0 || tmp.diff > 2) return;
+        if (tmp.room_id < 0 || tmp.room_id >= 22) return;
+        if (!std::isfinite(tmp.px) || !std::isfinite(tmp.py)) return;
         save_ = tmp;
     }
 }
@@ -622,7 +693,9 @@ void GameEngine::save_game(float sx, float sy) {
     save_.valid = 1;
     save_.pad0 = 0;
     save_.room_id = int16_t(current_room_id_);
+    save_.boss_orbs = boss_orbs_;
     save_.pad1 = 0;
+    session_has_save_ = true;
     write_save_file();
     saved_toast_timer_ = 75;
 }
@@ -631,6 +704,9 @@ void GameEngine::start_new_game(int difficulty) {
     diff_ = difficulty;
     deaths_ = 0;
     ticks_ = 0;
+    boss_rush_mode_ = false;
+    boss_orbs_ = 0;
+    session_has_save_ = false;
     load_room_by_id(0);
     reset_room_instances();
     spawn_player(spawn_x_, spawn_y_);
@@ -647,6 +723,9 @@ void GameEngine::load_from_save() {
     diff_ = save_.diff;
     deaths_ = save_.deaths;
     ticks_ = save_.ticks;
+    boss_rush_mode_ = false;
+    boss_orbs_ = save_.boss_orbs;
+    session_has_save_ = true;
     if (!load_room_by_id(int(save_.room_id))) {
         load_room_by_id(0);
     }
@@ -657,7 +736,14 @@ void GameEngine::load_from_save() {
 }
 
 void GameEngine::restart_from_save() {
-    if (save_.valid) {
+    if (boss_rush_mode_) {
+        if (current_room_id_ != 19) load_room_by_id(19);
+        reset_room_instances();
+        spawn_player(spawn_x_, spawn_y_);
+        update_camera();
+        return;
+    }
+    if (session_has_save_ && save_.valid) {
         deaths_ = std::max(deaths_, int(save_.deaths));
         if (int(save_.room_id) != current_room_id_) {
             load_room_by_id(int(save_.room_id));
@@ -665,10 +751,35 @@ void GameEngine::restart_from_save() {
         reset_room_instances();
         spawn_player(save_.px, save_.py);
     } else {
+        if (current_room_id_ != 0) load_room_by_id(0);
         reset_room_instances();
         spawn_player(spawn_x_, spawn_y_);
     }
     update_camera();
+}
+
+void GameEngine::on_boss_defeated(uint16_t orb_bit, const char* banner,
+                                  int story_room, bool use_story_xy,
+                                  float story_x, float story_y) {
+    boss_orbs_ |= orb_bit;
+    const char* final_banner = banner;
+    if (boss_rush_mode_) {
+        if ((boss_orbs_ & 0xFFu) == 0xFFu) {
+            change_room(20, true, 400.0f, true, 304.0f, 0.0f, 0.0f, false);
+            final_banner = "BOSS RUSH CLEARED!";
+        } else {
+            change_room(19, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+        }
+    } else {
+        save_.boss_orbs = boss_orbs_;
+        if (session_has_save_ && save_.valid) write_save_file();
+        if (story_room >= 0) {
+            change_room(story_room, use_story_xy, story_x, use_story_xy, story_y,
+                        0.0f, 0.0f, !use_story_xy);
+        }
+    }
+    banner_text_ = final_banner;
+    banner_timer_ = (orb_bit == ORB_GUY) ? 240 : 120;
 }
 
 int GameEngine::active_enemy_bullets() const {
@@ -698,7 +809,7 @@ void GameEngine::destroy_instance(RuntimeInstance& inst) {
 }
 
 bool GameEngine::player_near_obj(float max_dist, uint16_t obj_type) const {
-    CollBody pb = {player_.x, player_.y, player_.xscale, 1.0f, player_.mask_id, 0};
+    CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
     const float dirs[4][2] = {{-max_dist, 0.0f}, {max_dist, 0.0f}, {0.0f, -max_dist}, {0.0f, max_dist}};
     for (size_t i = 0; i < instances_.size(); ++i) {
         const RuntimeInstance& inst = instances_[i];
@@ -708,7 +819,7 @@ bool GameEngine::player_near_obj(float max_dist, uint16_t obj_type) const {
         CollBody ob = {inst.x, inst.y, inst.xscale, inst.yscale, sid, 0};
         if (bodies_collide(assets_, pb, ob)) return true;
         for (int d = 0; d < 4; ++d) {
-            CollBody pb2 = {player_.x + dirs[d][0], player_.y + dirs[d][1], player_.xscale, 1.0f, player_.mask_id, 0};
+            CollBody pb2 = {player_.x + dirs[d][0], player_.y + dirs[d][1], 1.0f, 1.0f, player_.mask_id, 0};
             if (bodies_collide(assets_, pb2, ob)) return true;
         }
     }
@@ -740,7 +851,7 @@ int GameEngine::active_particles() const {
 }
 
 bool GameEngine::place_free(float x, float y) const {
-    CollBody pb = {x, y, player_.xscale, 1.0f, player_.mask_id, 0};
+    CollBody pb = {x, y, 1.0f, 1.0f, player_.mask_id, 0};
     for (size_t i = 0; i < instances_.size(); ++i) {
         const RuntimeInstance& inst = instances_[i];
         if (!inst.exists || !(inst.flags & FLAG_SOLID)) continue;
@@ -770,7 +881,7 @@ void GameEngine::move_contact_solid(float dir_deg, float max_dist) {
 }
 
 bool GameEngine::player_meets_flags(float x, float y, uint16_t flag_mask) const {
-    CollBody pb = {x, y, player_.xscale, 1.0f, player_.mask_id, 0};
+    CollBody pb = {x, y, 1.0f, 1.0f, player_.mask_id, 0};
     for (size_t i = 0; i < instances_.size(); ++i) {
         const RuntimeInstance& inst = instances_[i];
         if (!inst.exists || !(inst.flags & flag_mask)) continue;
@@ -789,7 +900,7 @@ void GameEngine::player_jump() {
     bool on_ground = !place_free(player_.x, player_.y + 1.0f) || player_.on_platform;
     bool in_water2 = false;
     if (!on_ground) {
-        CollBody pb = {player_.x, player_.y + 1.0f, player_.xscale, 1.0f, player_.mask_id, 0};
+        CollBody pb = {player_.x, player_.y + 1.0f, 1.0f, 1.0f, player_.mask_id, 0};
         for (size_t i = 0; i < instances_.size(); ++i) {
             const auto& inst = instances_[i];
             if (!inst.exists || inst.obj_type != OBJ_WATER2) continue;
@@ -834,7 +945,7 @@ void GameEngine::player_shoot() {
     // Contact save check (matches playerShoot.gml)
     if (!player_meets_flags(player_.x, player_.y, FLAG_KILLER)) {
         bool in_softlock = false;
-        CollBody pb = {player_.x, player_.y, player_.xscale, 1.0f, player_.mask_id, 0};
+        CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
         for (size_t i = 0; i < instances_.size(); ++i) {
             if (instances_[i].exists && instances_[i].obj_type == OBJ_SOFTLOCK_BLOCKER) {
                 CollBody sb = {instances_[i].x, instances_[i].y, instances_[i].xscale, instances_[i].yscale, instances_[i].sprite_id, 0};
@@ -1062,6 +1173,9 @@ void GameEngine::start_boss_rush() {
     diff_ = 0;
     deaths_ = 0;
     ticks_ = 0;
+    boss_rush_mode_ = true;
+    boss_orbs_ = 0;
+    session_has_save_ = false;
     state_ = STATE_PLAYING;
     if (current_room_id_ != 19) {
         load_room_by_id(19);
@@ -1134,10 +1248,14 @@ void GameEngine::step_playing() {
     if (banner_timer_ > 0) --banner_timer_;
     if (warp_cooldown_ > 0) --warp_cooldown_;
 
+    room_changed_ = false;
     step_player();
+    if (room_changed_) { update_camera(); return; }
     step_bullets();
+    if (room_changed_) { update_camera(); return; }
     step_enemy_bullets();
     step_instances();
+    if (room_changed_) { update_camera(); return; }
     step_triggers();
     step_particles();
 
@@ -1190,7 +1308,7 @@ void GameEngine::step_player() {
     player_.vspeed = std::min(player_.vspeed + 0.4f, player_.hang ? 2.0f : 9.0f);
 
     if (pressed_ & BTN_SHOOT) player_shoot();
-    if (pressed_ & BTN_JUMP) player_jump();
+    if ((pressed_ & BTN_JUMP) && !player_.hang) player_jump();
     if ((released_ & BTN_JUMP) && player_.vspeed < 0.0f) {
         player_.vspeed *= 0.45f;
     }
@@ -1213,6 +1331,7 @@ void GameEngine::step_player() {
                     player_.vspeed = -9.0f;
                     player_.hspeed = 15.0f;
                     player_.walljump = 2;
+                    plat_play_sfx("jump1");
                 } else {
                     player_.hspeed = 3.0f;
                     player_.sprite_id = spr_fall_;
@@ -1235,6 +1354,7 @@ void GameEngine::step_player() {
                     player_.vspeed = -9.0f;
                     player_.hspeed = -15.0f;
                     player_.walljump = 2;
+                    plat_play_sfx("jump1");
                 } else {
                     player_.hspeed = -3.0f;
                     player_.sprite_id = spr_fall_;
@@ -1275,7 +1395,7 @@ void GameEngine::step_player() {
     }
 
     // One-way platforms (platform / movingPlatform / GuyPlatform)
-    CollBody pb = {player_.x, player_.y, player_.xscale, 1.0f, player_.mask_id, 0};
+    CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
     for (size_t i = 0; i < instances_.size(); ++i) {
         const RuntimeInstance& inst = instances_[i];
         if (!inst.exists || !(inst.flags & FLAG_PLATFORM) || (inst.flags & FLAG_SOLID)) continue;
@@ -1285,14 +1405,12 @@ void GameEngine::step_player() {
         if (bodies_collide(assets_, pb, plb)) {
             if (player_.y - player_.vspeed * 0.5f <= inst.y) {
                 player_.djump = true;
-                if (inst.vspeed >= 0.0f) {
-                    float yp = player_.y;
-                    player_.y = inst.y - 9.0f;
-                    if (inst.vspeed > 0.0f && !place_free(player_.x, player_.y)) {
-                        player_.y = yp;
-                    }
-                    player_.vspeed = inst.vspeed;
+                float yp = player_.y;
+                player_.y = inst.y - 9.0f;
+                if (!place_free(player_.x, player_.y)) {
+                    player_.y = yp;
                 }
+                player_.vspeed = (inst.vspeed >= 0.0f) ? inst.vspeed : 0.0f;
                 player_.on_platform = true;
             }
         }
@@ -1336,10 +1454,14 @@ void GameEngine::step_player() {
                                      inst.warp_y != 0.0f, inst.warp_y,
                                      inst.warp_xhoff, inst.warp_yvoff, !has_xy && !has_off)) {
                         char buf[96];
-                        std::snprintf(buf, sizeof(buf), "WARP -> %s (MILESTONE 3)", room_name_from_id(target_room));
+                        std::snprintf(buf, sizeof(buf), "WARP FAILED -> %s", room_name_from_id(target_room));
                         banner_text_ = buf;
                         banner_timer_ = 100;
                     }
+                } else if (current_room_id_ == 8 && inst.hex_id == 0x000E067Cu) {
+                    banner_text_ = "NEED ALL 6 BOSS ORBS!";
+                    banner_timer_ = 90;
+                    kill_player();
                 } else if (has_xy || has_off) {
                     // Intra-room warp (e.g., rZelda cave/stairs)
                     change_room(current_room_id_, inst.warp_x != 0.0f, inst.warp_x,
@@ -1396,11 +1518,8 @@ void GameEngine::step_bullets() {
                         }
                     } else if (inst.obj_type == OBJ_DRACULA_INTRO && inst.hp <= 0) {
                         inst.exists = false;
-                        save_.boss_orbs |= ORB_DRACULA;
-                        if (save_.valid) write_save_file();
-                        banner_text_ = "DRACULA DEFEATED!";
-                        banner_timer_ = 120;
-                        change_room(6, true, 2464.0f, true, 1072.0f, 0.0f, 0.0f, false);
+                        on_boss_defeated(ORB_DRACULA, "DRACULA DEFEATED!", 6, true, 2464.0f, 1072.0f);
+                        return;
                     } else if (inst.obj_type == OBJ_MECHA_BIRDO) {
                         if (inst.hp <= 5 && inst.phase < 3) {
                             inst.phase = 3;
@@ -1420,19 +1539,13 @@ void GameEngine::step_bullets() {
                         }
                         if (inst.hp <= 0) {
                             inst.exists = false;
-                            save_.boss_orbs |= ORB_BOWSER;
-                            if (save_.valid) write_save_file();
-                            banner_text_ = "BOWSER DEFEATED!";
-                            banner_timer_ = 120;
-                            change_room(10, true, 832.0f, true, 496.0f, 0.0f, 0.0f, false);
+                            on_boss_defeated(ORB_BOWSER, "BOWSER DEFEATED!", 10, true, 832.0f, 496.0f);
+                            return;
                         }
                     } else if (inst.obj_type == OBJ_KRAIDGIEF && inst.hp <= 0) {
                         inst.exists = false;
-                        save_.boss_orbs |= ORB_KRAIDGIEF;
-                        if (save_.valid) write_save_file();
-                        banner_text_ = "KRAIDGIEF DEFEATED!";
-                        banner_timer_ = 120;
-                        change_room(1, true, 32.0f, true, 400.0f, 0.0f, 0.0f, false);
+                        on_boss_defeated(ORB_KRAIDGIEF, "KRAIDGIEF DEFEATED!", 1, true, 32.0f, 400.0f);
+                        return;
                     } else if (inst.obj_type == OBJ_GUY_FIRST && inst.hp <= 0) {
                         inst.exists = false;
                         player_.y += 608.0f;
@@ -1449,27 +1562,18 @@ void GameEngine::step_bullets() {
                     } else if (inst.obj_type == OBJ_GUY_HEAD && inst.hp <= 0) {
                         inst.exists = false;
                         inst.vulnerable = false;
-                        save_.boss_orbs |= ORB_GUY;
-                        if (save_.valid) write_save_file();
-                        banner_text_ = "YOU ARE THE GUY!";
-                        banner_timer_ = 240;
-                        change_room(20, true, 400.0f, true, 304.0f, 0.0f, 0.0f, false);
+                        on_boss_defeated(ORB_GUY, "YOU ARE THE GUY!", 20, true, 400.0f, 304.0f);
+                        return;
                     } else if (inst.obj_type == OBJ_MOTHER_BRAIN && inst.hp <= 0) {
                         inst.exists = false;
                         inst.vulnerable = false;
-                        save_.boss_orbs |= ORB_MOTHER;
-                        if (save_.valid) write_save_file();
-                        banner_text_ = "MOTHER BRAIN DEFEATED!";
-                        banner_timer_ = 120;
-                        change_room(6, true, 928.0f, true, 3600.0f, 0.0f, 0.0f, false);
+                        on_boss_defeated(ORB_MOTHER, "MOTHER BRAIN DEFEATED!", 6, true, 928.0f, 3600.0f);
+                        return;
                     } else if (inst.obj_type == OBJ_DRAGON && inst.hp <= 0) {
                         inst.exists = false;
                         inst.vulnerable = false;
-                        save_.boss_orbs |= ORB_DRAGON;
-                        if (save_.valid) write_save_file();
-                        banner_text_ = "MECHA DRAGON DEFEATED!";
-                        banner_timer_ = 120;
-                        change_room(19, true, 384.0f, true, 256.0f, 0.0f, 0.0f, false);
+                        on_boss_defeated(ORB_DRAGON, "MECHA DRAGON DEFEATED!", 14, false, 0.0f, 0.0f);
+                        return;
                     }
                     break;
                 }
@@ -1489,7 +1593,7 @@ void GameEngine::step_bullets() {
 }
 
 void GameEngine::step_enemy_bullets() {
-    CollBody pb = {player_.x, player_.y, player_.xscale, 1.0f, player_.mask_id, 0};
+    CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
     for (int i = 0; i < MAX_ENEMY_BULLETS; ++i) {
         EnemyBullet& b = enemy_bullets_[i];
         if (!b.active) continue;
@@ -1636,7 +1740,7 @@ void GameEngine::step_instances() {
             ++inst.timer;
         }
 
-        // movingPlatform bounces off solid blocks & carries Kid
+        // movingPlatform bounces off solid blocks
         if (inst.obj_type == OBJ_MOVING_PLATFORM && (inst.hspeed != 0.0f || inst.vspeed != 0.0f)) {
             int psid = (inst.mask_id >= 0) ? inst.mask_id : inst.sprite_id;
             if (psid >= 0) {
@@ -1664,16 +1768,23 @@ void GameEngine::step_instances() {
                         }
                     }
                 }
-                if (player_.alive && player_.on_platform) {
-                    CollBody kb = {player_.x, player_.y + 2.0f, player_.xscale, 1.0f, player_.mask_id, 0};
-                    CollBody mb = {inst.x, inst.y, inst.xscale, inst.yscale, psid, 0};
-                    if (bodies_collide(assets_, kb, mb)) {
-                        if (inst.hspeed != 0.0f && place_free(player_.x + inst.hspeed, player_.y)) {
-                            player_.x += inst.hspeed;
-                        }
-                        if (inst.vspeed < 0.0f && place_free(player_.x, player_.y + inst.vspeed)) {
-                            player_.y += inst.vspeed;
-                        }
+            }
+        }
+
+        // Non-solid moving platforms (movingPlatform / GuyPlatform / KumoPlatform) carry Kid
+        if ((inst.flags & FLAG_PLATFORM) && !(inst.flags & FLAG_SOLID) &&
+            (inst.hspeed != 0.0f || inst.vspeed < 0.0f) &&
+            player_.alive && player_.on_platform) {
+            int psid = (inst.mask_id >= 0) ? inst.mask_id : inst.sprite_id;
+            if (psid >= 0) {
+                CollBody kb = {player_.x, player_.y + 2.0f, 1.0f, 1.0f, player_.mask_id, 0};
+                CollBody mb = {inst.x, inst.y, inst.xscale, inst.yscale, psid, 0};
+                if (bodies_collide(assets_, kb, mb)) {
+                    if (inst.hspeed != 0.0f && place_free(player_.x + inst.hspeed, player_.y)) {
+                        player_.x += inst.hspeed;
+                    }
+                    if (inst.vspeed < 0.0f && place_free(player_.x, player_.y + inst.vspeed)) {
+                        player_.y += inst.vspeed;
                     }
                 }
             }
@@ -1732,7 +1843,7 @@ void GameEngine::step_instances() {
         if (inst.obj_type == OBJ_REAL_YOKU_CONTROLLER && player_.alive && inst.timer == 5 && !inst.sub_state) {
             int csid = (inst.mask_id >= 0) ? inst.mask_id : inst.sprite_id;
             if (csid >= 0) {
-                CollBody pb = {player_.x, player_.y, player_.xscale, 1.0f, player_.mask_id, 0};
+                CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
                 CollBody cb = {inst.x, inst.y, inst.xscale, inst.yscale, csid, 0};
                 if (bodies_collide(assets_, pb, cb)) {
                     inst.sub_state = 1;
@@ -1837,18 +1948,19 @@ void GameEngine::step_instances() {
                     if (spr_tyson_getup_ >= 0) inst.sprite_id = spr_tyson_getup_;
                 } else {
                     // Victory!
-                    save_.boss_orbs |= ORB_TYSON;
-                    if (save_.valid) write_save_file();
                     for (size_t k = 0; k < instances_.size(); ++k) {
                         if (instances_[k].obj_type == OBJ_TYSON_DOOR || instances_[k].obj_type == OBJ_TYSON_REFEREE) {
                             instances_[k].exists = false;
                         }
                     }
                     inst.exists = false;
-                    banner_text_ = "TYSON DEFEATED!";
-                    banner_timer_ = 120;
+                    on_boss_defeated(ORB_TYSON, "TYSON DEFEATED!", -1, false, 0.0f, 0.0f);
+                    if (room_changed_) return;
                 }
                 ++inst.timer;
+            } else if (inst.sub_state == 1 && !player_.alive) {
+                inst.hspeed = 0.0f;
+                inst.vspeed = 0.0f;
             } else if (inst.sub_state == 1 && player_.alive) {
                 int punch = 0;
                 int punchtimer = 0;
@@ -2014,7 +2126,7 @@ void GameEngine::step_instances() {
                 if (inst.y < 739.0f) inst.param_i = 1;
                 if (inst.y > 963.0f) inst.param_i = -1;
 
-                if (--inst.alarm[0] <= 0) {
+                if (--inst.timer <= 0) {
                     float bx = inst.x - 235.0f;
                     float by = inst.y - 447.0f;
                     int esid = (spr_snifit_bullet_ >= 0) ? spr_snifit_bullet_ : spr_cherry_;
@@ -2028,17 +2140,14 @@ void GameEngine::step_instances() {
                         float a = std::atan2(player_.y - by, player_.x - bx);
                         spawn_boss_eb(bx, by, std::cos(a) * 5.2f, std::sin(a) * 5.2f, spr_cherry_);
                     }
-                    inst.alarm[0] = (inst.phase == 1) ? 140 : (inst.phase == 2 ? 105 : 80);
+                    inst.timer = (inst.phase == 1) ? 140 : (inst.phase == 2 ? 105 : 80);
                 }
             } else if (inst.sub_state == 2) {
                 inst.y += 4.0f;
                 if (inst.y > 1300.0f) {
                     inst.exists = false;
-                    save_.boss_orbs |= ORB_BIRDO;
-                    if (save_.valid) write_save_file();
-                    banner_text_ = "MECHA BIRDO DEFEATED!";
-                    banner_timer_ = 120;
-                    change_room(6, true, 32.0f, true, 976.0f, 0.0f, 0.0f, false);
+                    on_boss_defeated(ORB_BIRDO, "MECHA BIRDO DEFEATED!", 6, true, 32.0f, 976.0f);
+                    return;
                 }
             }
         }
@@ -2053,10 +2162,15 @@ void GameEngine::step_instances() {
                     inst.hspeed = -3.2f;
                     inst.vspeed = 2.0f;
                 }
+            } else if (inst.sub_state == 1 && !player_.alive) {
+                inst.hspeed = 0.0f;
+                inst.vspeed = 0.0f;
             } else if (inst.sub_state == 1 && player_.alive) {
-                float speed_mul = (inst.phase == 1) ? 1.45f : 1.0f;
-                inst.x += inst.hspeed * speed_mul;
-                inst.y += inst.vspeed * speed_mul;
+                // Base 1.0x hspeed/vspeed already integrated above; add extra delta for phase 2
+                if (inst.phase == 1) {
+                    inst.x += inst.hspeed * 0.45f;
+                    inst.y += inst.vspeed * 0.45f;
+                }
                 if (inst.x < 120.0f) { inst.x = 120.0f; inst.hspeed = std::fabs(inst.hspeed); inst.xscale = 3.0f; }
                 if (inst.x > 680.0f) { inst.x = 680.0f; inst.hspeed = -std::fabs(inst.hspeed); inst.xscale = -3.0f; }
                 if (inst.y < 140.0f) { inst.y = 140.0f; inst.vspeed = std::fabs(inst.vspeed); }
@@ -2089,8 +2203,9 @@ void GameEngine::step_instances() {
                     inst.timer = 0;
                     inst.hspeed = 2.0f;
                 }
+            } else if (inst.sub_state == 1 && !player_.alive) {
+                inst.hspeed = 0.0f;
             } else if (inst.sub_state == 1 && player_.alive) {
-                inst.x += inst.hspeed;
                 if (inst.x < 220.0f) { inst.x = 220.0f; inst.hspeed = 2.0f; inst.xscale = 5.5f; }
                 if (inst.x > 1280.0f) { inst.x = 1280.0f; inst.hspeed = -2.0f; inst.xscale = -5.5f; }
 
@@ -2113,8 +2228,9 @@ void GameEngine::step_instances() {
                     inst.hspeed = -4.0f;
                     if (spr_guy_walk_ >= 0) inst.sprite_id = spr_guy_walk_;
                 }
+            } else if (inst.sub_state == 1 && !player_.alive) {
+                inst.hspeed = 0.0f;
             } else if (inst.sub_state == 1 && player_.alive) {
-                inst.x += inst.hspeed;
                 if (inst.x < 96.0f) { inst.x = 96.0f; inst.hspeed = 4.0f; inst.xscale = 1.0f; }
                 if (inst.x > 708.0f) { inst.x = 708.0f; inst.hspeed = -4.0f; inst.xscale = -1.0f; }
                 if (++inst.timer % 70 == 0) {
@@ -2140,7 +2256,7 @@ void GameEngine::step_instances() {
         }
 
         // Boss #7: Mother Brain (rMetroid, x=0..1600, y=1216..1824)
-        if (inst.obj_type == OBJ_MOTHER_BRAIN) {
+        if (inst.obj_type == OBJ_MOTHER_BRAIN && current_room_id_ == 5) {
             if (inst.sub_state == 0 && player_.alive) {
                 if (player_.x < 800.0f && player_.y >= 1216.0f && player_.y < 1824.0f) {
                     inst.sub_state = 1;
@@ -2181,8 +2297,9 @@ void GameEngine::step_instances() {
                     inst.hspeed = 2.5f;
                     inst.timer = 0;
                 }
+            } else if (inst.sub_state == 2 && !player_.alive) {
+                inst.hspeed = 0.0f;
             } else if (inst.sub_state == 2 && player_.alive) {
-                inst.x += inst.hspeed;
                 inst.y = 110.0f + std::sin(float(inst.timer) * 0.05f) * 28.0f;
                 if (inst.x < 23200.0f) { inst.x = 23200.0f; inst.hspeed = 2.5f; inst.xscale = 3.0f; }
                 if (inst.x > 26100.0f) { inst.x = 26100.0f; inst.hspeed = -2.5f; inst.xscale = -3.0f; }
@@ -2231,7 +2348,7 @@ void GameEngine::step_instances() {
 
 void GameEngine::step_triggers() {
     if (!player_.alive) return;
-    CollBody pb = {player_.x, player_.y, player_.xscale, 1.0f, player_.mask_id, 0};
+    CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
 
     for (size_t i = 0; i < instances_.size(); ++i) {
         RuntimeInstance& trig = instances_[i];
@@ -2443,8 +2560,15 @@ void GameEngine::render() {
             inst.obj_type == OBJ_GRAVEYARD_SKYBOX || inst.obj_type == OBJ_FACTORY_SKYBOX ||
             inst.obj_type == OBJ_CASTLEVANIA_SKYBOX || inst.obj_type == OBJ_ENDING_SKYBOX ||
             inst.obj_type == OBJ_CREDITS_SKYBOX) continue;
-        if (inst.x < cull_l - 128.0f || inst.x > cull_r + 128.0f ||
-            inst.y < cull_t - 128.0f || inst.y > cull_b + 128.0f) continue;
+        const SpriteAsset* sa = assets_.get_sprite(inst.sprite_id);
+        if (!sa || sa->frames.empty()) continue;
+        float dw = float(sa->info.frame_w) * std::fabs(inst.xscale);
+        float dh = float(sa->info.frame_h) * std::fabs(inst.yscale);
+        float ox = float(sa->info.origin_x) * inst.xscale;
+        float oy = float(sa->info.origin_y) * inst.yscale;
+        float dx = std::floor(inst.x) - cam_x_ - ((inst.xscale < 0.0f) ? (ox + dw) : ox);
+        float dy = std::floor(inst.y) - cam_y_ - ((inst.yscale < 0.0f) ? (oy + dh) : oy);
+        if (dx + dw < 0.0f || dx > float(VIRTUAL_W) || dy + dh < 0.0f || dy > float(VIRTUAL_H)) continue;
         render_queue_.push_back({inst.depth, 1, uint32_t(i)});
     }
     if (player_.alive) {
@@ -2527,7 +2651,7 @@ void GameEngine::render() {
             plat_draw_rect_screen(198, 6, 84, 16, make_rgba(0, 0, 0, 190));
             plat_draw_text_screen(216, 10, "SAVED!", make_rgba(120, 255, 140), 1);
         }
-        // Active Boss HP bar (all 6 bosses)
+        // Active Boss HP bar (all 8 bosses)
         for (size_t i = 0; i < instances_.size(); ++i) {
             const RuntimeInstance& b = instances_[i];
             if (!b.exists || b.sub_state == 0) continue;
@@ -2602,7 +2726,7 @@ void GameEngine::render() {
         item("BOSS RUSH (8 BOSSES)");
         item((display_mode_ == DISPLAY_LETTERBOX) ? "ASPECT: LETTERBOX (358x272)" : "ASPECT: STRETCH (480x272)");
 
-        plat_draw_text_screen(64, 222, "X/Z:JUMP  []/X:SHOOT  L/R:RETRY  START:PAUSE", make_rgba(160, 170, 190), 1);
+        plat_draw_text_screen(64, 222, "X/Z:JUMP  []/X:SHOOT  TRI/L:RETRY  START:PAUSE", make_rgba(160, 170, 190), 1);
         plat_draw_text_screen(84, 238, "SELECT/F2: ASPECT   R/F3: DEBUG HUD", make_rgba(140, 150, 170), 1);
         char mem[96];
         std::snprintf(mem, sizeof(mem), "%s | TEX RAM: %.2f MB",

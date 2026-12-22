@@ -32,6 +32,8 @@ struct SaveData {
     uint16_t pad1;
 };
 
+static_assert(sizeof(SaveData) == 36, "SaveData size mismatch");
+
 struct RuntimeInstance {
     uint32_t hex_id;
     uint16_t obj_type;
@@ -150,7 +152,7 @@ public:
     int diff() const { return diff_; }
     int current_room_id() const { return current_room_id_; }
     int save_room_id() const { return int(save_.room_id); }
-    uint16_t boss_orbs() const { return save_.boss_orbs; }
+    uint16_t boss_orbs() const { return boss_orbs_; }
     const RoomAsset& current_room() const { return room_asset_; }
     int active_enemy_bullets() const;
     bool tile_alive(size_t idx) const { return idx < tile_alive_.size() && tile_alive_[idx]; }
@@ -162,6 +164,7 @@ public:
     bool change_room(int room_id, bool use_dest_x, float dest_x, bool use_dest_y, float dest_y,
                      float xhoff = 0.0f, float yvoff = 0.0f, bool use_player_start_if_zero = true);
     void set_player_pos_for_test(float x, float y);
+    void set_boss_orbs_for_test(uint16_t orbs) { boss_orbs_ = orbs; }
     void force_update_camera();
     void destroy_instance(RuntimeInstance& inst);
 
@@ -181,6 +184,8 @@ private:
     void step_particles();
     void execute_trigger_action(RuntimeInstance& trig, const TriggerActionData& act);
     void fire_user0(RuntimeInstance& inst);
+    void on_boss_defeated(uint16_t orb_bit, const char* banner,
+                          int story_room, bool use_story_xy, float story_x, float story_y);
 
     bool place_free(float x, float y) const;
     void move_contact_solid(float dir_deg, float max_dist);
@@ -244,10 +249,15 @@ private:
     int spr_gib_arm_ = -1;
     int spr_gib_foot_ = -1;
     int spr_game_over_ = -1;
+    int spr_first_room_barrier_ = -1;
 
     GameState state_ = STATE_TITLE;
     DisplayMode display_mode_ = DISPLAY_LETTERBOX;
     int diff_ = 0; // 0=Medium, 1=Hard, 2=Very Hard
+    uint16_t boss_orbs_ = 0;
+    bool boss_rush_mode_ = false;
+    bool session_has_save_ = false;
+    bool room_changed_ = false;
     int title_cursor_ = 0;
     int pause_cursor_ = 0;
     bool show_debug_ = false;

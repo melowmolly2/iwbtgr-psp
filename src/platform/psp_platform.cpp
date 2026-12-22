@@ -14,6 +14,8 @@
 #include <vorbis/vorbisfile.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -50,7 +52,12 @@ static void setup_callbacks() {
     }
 }
 
-static unsigned int __attribute__((aligned(16))) g_list[262144];
+static unsigned int __attribute__((aligned(16))) g_list[131072]; // 512 KB
+
+static inline bool gu_has_space(size_t bytes) {
+    int used = sceGuCheckList();
+    return (used >= 0) && (size_t(used) + bytes + 4096u < sizeof(g_list));
+}
 
 struct PspTexture {
     bool valid = false;
@@ -65,9 +72,9 @@ static std::vector<PspTexture> g_textures;
 static int g_bound_tex = -1;
 static iwbtgr::ViewportRect g_vp = {61, 0, 358, 272};
 
-// Strictly ordered for GU_TEXTURE_16BIT | GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D
+// Strictly ordered for GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D
 struct TexColorVertex2D {
-    int16_t u, v;
+    float u, v;
     uint32_t color;
     int16_t x, y, z;
     int16_t pad;
@@ -79,11 +86,11 @@ struct ColorVertex2D {
     int16_t pad;
 };
 
-static void bind_texture(int tex_id) {
-    if (tex_id < 0 || tex_id >= int(g_textures.size())) return;
-    if (tex_id == g_bound_tex) return;
+static bool bind_texture(int tex_id) {
+    if (tex_id < 0 || tex_id >= int(g_textures.size())) return false;
     const PspTexture& t = g_textures[tex_id];
-    if (!t.valid || !t.pixels) return;
+    if (!t.valid || !t.pixels) return false;
+    if (tex_id == g_bound_tex) return true;
 
     if (t.format == iwbtgr::PTEX_T8_CLUT && t.palette) {
         sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
@@ -98,6 +105,7 @@ static void bind_texture(int tex_id) {
     sceGuTexFilter(GU_LINEAR, GU_LINEAR);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
     g_bound_tex = tex_id;
+    return true;
 }
 
 } // namespace
@@ -114,9 +122,9 @@ bool plat_init(const char* window_title) {
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
 
-    void* fbp0 = reinterpret_cast<void*>(0x000000);
-    void* fbp1 = reinterpret_cast<void*>(BUF_WIDTH * PSP_H * 4);
-    void* zbp  = reinterpret_cast<void*>(BUF_WIDTH * PSP_H * 4 * 2);
+    void* fbp0 = reinterpret_cast<void*>(uintptr_t(0x000000));
+    void* fbp1 = reinterpret_cast<void*>(uintptr_t(BUF_WIDTH * PSP_H * 4));
+    void* zbp  = reinterpret_cast<void*>(uintptr_t(BUF_WIDTH * PSP_H * 4 * 2));
 
     sceGuInit();
     sceGuStart(GU_DIRECT, g_list);
@@ -136,6 +144,8 @@ bool plat_init(const char* window_title) {
     sceGuEnable(GU_ALPHA_TEST);
     sceGuAlphaFunc(GU_GREATER, 0, 0xFF);
     sceGuEnable(GU_TEXTURE_2D);
+    sceGuClearColor(make_rgba(0, 0, 0, 255));
+    sceGuClear(GU_COLOR_BUFFER_BIT);
     sceGuFinish();
     sceGuSync(0, 0);
 
@@ -177,9 +187,13 @@ uint32_t plat_poll_input() {
 }
 
 bool plat_upload_texture(int tex_id, const PtexImage& img) {
-    if (tex_id < 0) return false;
+    if (tex_id < 0 || img.tex_w == 0 || img.tex_h == 0 || img.pixels.empty()) return false;
+    if (img.format != PTEX_T8_CLUT && img.format != PTEX_RGBA8888) return false;
+    if (img.format == PTEX_T8_CLUT && img.palette.size() < 1024u) return false;
     if (int(g_textures.size()) <= tex_id) g_textures.resize(tex_id + 1);
     PspTexture& t = g_textures[tex_id];
+    t.valid = false;
+    if (g_bound_tex == tex_id) g_bound_tex = -1;
     if (t.palette) { std::free(t.palette); t.palette = nullptr; }
     if (t.pixels) { std::free(t.pixels); t.pixels = nullptr; }
 
@@ -193,11 +207,77 @@ bool plat_upload_texture(int tex_id, const PtexImage& img) {
         std::memcpy(t.palette, img.palette.data(), img.palette.size());
     }
     t.pixels = static_cast<uint8_t*>(memalign(16, img.pixels.size()));
-    if (!t.pixels) return false;
+    if (!t.pixels) {
+        if (t.palette) { std::free(t.palette); t.palette = nullptr; }
+        t.tex_w = 0;
+        t.tex_h = 0;
+        t.format = 0;
+        return false;
+    }
     std::memcpy(t.pixels, img.pixels.data(), img.pixels.size());
     t.valid = true;
 
     sceKernelDcacheWritebackAll();
+    return true;
+}
+
+bool plat_upload_ptex_file(int tex_id, const std::string& full_path,
+                           uint16_t& out_src_w, uint16_t& out_src_h, size_t& out_ram_bytes) {
+    if (tex_id < 0) return false;
+    FILE* f = std::fopen(full_path.c_str(), "rb");
+    if (!f) return false;
+
+    PtexHeader hdr;
+    if (std::fread(&hdr, 1, sizeof(hdr), f) != sizeof(hdr) ||
+        std::memcmp(hdr.magic, "PTEX", 4) != 0 ||
+        hdr.tex_w == 0 || hdr.tex_h == 0 ||
+        (hdr.format != PTEX_T8_CLUT && hdr.format != PTEX_RGBA8888)) {
+        std::fclose(f);
+        return false;
+    }
+
+    size_t count = size_t(hdr.tex_w) * size_t(hdr.tex_h);
+    size_t expected_pix = (hdr.format == PTEX_T8_CLUT) ? count : (count * 4u);
+    if ((hdr.format == PTEX_T8_CLUT && hdr.palette_size < 1024u) ||
+        hdr.pixel_size < expected_pix || hdr.pixel_size == 0u) {
+        std::fclose(f);
+        return false;
+    }
+
+    if (int(g_textures.size()) <= tex_id) g_textures.resize(tex_id + 1);
+    PspTexture& t = g_textures[tex_id];
+    t.valid = false;
+    if (g_bound_tex == tex_id) g_bound_tex = -1;
+    if (t.palette) { std::free(t.palette); t.palette = nullptr; }
+    if (t.pixels) { std::free(t.pixels); t.pixels = nullptr; }
+
+    if (hdr.palette_size > 0) {
+        t.palette = static_cast<uint8_t*>(memalign(16, size_t(hdr.palette_size)));
+        if (!t.palette || std::fread(t.palette, 1, size_t(hdr.palette_size), f) != size_t(hdr.palette_size)) {
+            if (t.palette) { std::free(t.palette); t.palette = nullptr; }
+            std::fclose(f);
+            return false;
+        }
+    }
+
+    t.pixels = static_cast<uint8_t*>(memalign(16, size_t(hdr.pixel_size)));
+    if (!t.pixels || std::fread(t.pixels, 1, size_t(hdr.pixel_size), f) != size_t(hdr.pixel_size)) {
+        if (t.palette) { std::free(t.palette); t.palette = nullptr; }
+        if (t.pixels) { std::free(t.pixels); t.pixels = nullptr; }
+        std::fclose(f);
+        return false;
+    }
+    std::fclose(f);
+
+    t.tex_w = hdr.tex_w;
+    t.tex_h = hdr.tex_h;
+    t.format = hdr.format;
+    t.valid = true;
+    sceKernelDcacheWritebackAll();
+
+    out_src_w = hdr.src_w;
+    out_src_h = hdr.src_h;
+    out_ram_bytes = size_t(hdr.palette_size) + size_t(hdr.pixel_size);
     return true;
 }
 
@@ -238,33 +318,62 @@ void plat_begin_frame(uint32_t clear_rgba, DisplayMode mode) {
 }
 
 void plat_draw_rect_grad(float x, float y, float w, float h, uint32_t c_top, uint32_t c_bot) {
+    if (w <= 0.0f || h <= 0.0f) return;
     float sx0 = float(g_vp.x) + x * float(g_vp.w) / float(iwbtgr::VIRTUAL_W);
     float sy0 = float(g_vp.y) + y * float(g_vp.h) / float(iwbtgr::VIRTUAL_H);
     float sx1 = float(g_vp.x) + (x + w) * float(g_vp.w) / float(iwbtgr::VIRTUAL_W);
     float sy1 = float(g_vp.y) + (y + h) * float(g_vp.h) / float(iwbtgr::VIRTUAL_H);
     if (sx1 <= 0.0f || sy1 <= 0.0f || sx0 >= float(PSP_W) || sy0 >= float(PSP_H)) return;
-    int16_t x0 = int16_t(std::max(0.0f, std::min(float(PSP_W), sx0)));
-    int16_t y0 = int16_t(std::max(0.0f, std::min(float(PSP_H), sy0)));
-    int16_t x1 = int16_t(std::max(0.0f, std::min(float(PSP_W), sx1)));
-    int16_t y1 = int16_t(std::max(0.0f, std::min(float(PSP_H), sy1)));
+    float span_y = sy1 - sy0;
+    if (span_y <= 0.001f) return;
+
+    float cy0 = std::max(0.0f, std::min(float(PSP_H), sy0));
+    float cy1 = std::max(0.0f, std::min(float(PSP_H), sy1));
+    int16_t x0 = int16_t(std::max(0.0f, std::min(float(PSP_W), std::floor(sx0 + 0.5f))));
+    int16_t y0 = int16_t(std::max(0.0f, std::min(float(PSP_H), std::floor(cy0 + 0.5f))));
+    int16_t x1 = int16_t(std::max(0.0f, std::min(float(PSP_W), std::floor(sx1 + 0.5f))));
+    int16_t y1 = int16_t(std::max(0.0f, std::min(float(PSP_H), std::floor(cy1 + 0.5f))));
     if (x1 <= x0 || y1 <= y0) return;
+    if (!gu_has_space(4u * sizeof(ColorVertex2D))) return;
+
+    auto lerp_rgba = [](uint32_t ca, uint32_t cb, float t) -> uint32_t {
+        float r = float(ca & 0xFFu) + (float(cb & 0xFFu) - float(ca & 0xFFu)) * t;
+        float g = float((ca >> 8) & 0xFFu) + (float((cb >> 8) & 0xFFu) - float((ca >> 8) & 0xFFu)) * t;
+        float b = float((ca >> 16) & 0xFFu) + (float((cb >> 16) & 0xFFu) - float((ca >> 16) & 0xFFu)) * t;
+        float a = float((ca >> 24) & 0xFFu) + (float((cb >> 24) & 0xFFu) - float((ca >> 24) & 0xFFu)) * t;
+        return make_rgba(uint8_t(std::max(0.0f, std::min(255.0f, r))),
+                         uint8_t(std::max(0.0f, std::min(255.0f, g))),
+                         uint8_t(std::max(0.0f, std::min(255.0f, b))),
+                         uint8_t(std::max(0.0f, std::min(255.0f, a))));
+    };
+    float t0 = std::max(0.0f, std::min(1.0f, (cy0 - sy0) / span_y));
+    float t1 = std::max(0.0f, std::min(1.0f, (cy1 - sy0) / span_y));
+    uint32_t ct = lerp_rgba(c_top, c_bot, t0);
+    uint32_t cb = lerp_rgba(c_top, c_bot, t1);
 
     sceGuDisable(GU_TEXTURE_2D);
     ColorVertex2D* v = static_cast<ColorVertex2D*>(sceGuGetMemory(4 * sizeof(ColorVertex2D)));
-    v[0] = {c_top, x0, y0, 0, 0};
-    v[1] = {c_top, x1, y0, 0, 0};
-    v[2] = {c_bot, x0, y1, 0, 0};
-    v[3] = {c_bot, x1, y1, 0, 0};
+    v[0] = {ct, x0, y0, 0, 0};
+    v[1] = {ct, x1, y0, 0, 0};
+    v[2] = {cb, x0, y1, 0, 0};
+    v[3] = {cb, x1, y1, 0, 0};
     sceGuDrawArray(GU_TRIANGLE_STRIP, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 4, nullptr, v);
     sceGuEnable(GU_TEXTURE_2D);
 }
 
 void plat_draw_rect_screen(int sx, int sy, int sw, int sh, uint32_t rgba) {
+    int x0 = std::max(0, sx);
+    int y0 = std::max(0, sy);
+    int x1 = std::min(PSP_W, sx + sw);
+    int y1 = std::min(PSP_H, sy + sh);
+    if (x1 <= x0 || y1 <= y0) return;
+    if (!gu_has_space(2u * sizeof(ColorVertex2D))) return;
+
     sceGuScissor(0, 0, PSP_W, PSP_H);
     sceGuDisable(GU_TEXTURE_2D);
     ColorVertex2D* v = static_cast<ColorVertex2D*>(sceGuGetMemory(2 * sizeof(ColorVertex2D)));
-    v[0] = {rgba, int16_t(sx), int16_t(sy), 0, 0};
-    v[1] = {rgba, int16_t(sx + sw), int16_t(sy + sh), 0, 0};
+    v[0] = {rgba, int16_t(x0), int16_t(y0), 0, 0};
+    v[1] = {rgba, int16_t(x1), int16_t(y1), 0, 0};
     sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, nullptr, v);
     sceGuEnable(GU_TEXTURE_2D);
     sceGuScissor(g_vp.x, g_vp.y, g_vp.x + g_vp.w, g_vp.y + g_vp.h);
@@ -310,50 +419,90 @@ void plat_draw_tex_region(int tex_id, int u, int v, int sw, int sh,
         fv1 = fv0 + (fv1 - fv0) * t;
         sy1 = float(PSP_H);
     }
-    if (sx1 <= sx0 || sy1 <= sy0) return;
 
-    bind_texture(tex_id);
-    TexColorVertex2D* vt = static_cast<TexColorVertex2D*>(sceGuGetMemory(2 * sizeof(TexColorVertex2D)));
-    vt[0] = {int16_t(fu0), int16_t(fv0), tint_rgba, int16_t(sx0), int16_t(sy0), 0, 0};
-    vt[1] = {int16_t(fu1), int16_t(fv1), tint_rgba, int16_t(sx1), int16_t(sy1), 0, 0};
-    sceGuDrawArray(GU_SPRITES, GU_TEXTURE_16BIT | GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D,
-                   2, nullptr, vt);
+    int ix0 = std::max(0, std::min(PSP_W, int(std::floor(sx0 + 0.5f))));
+    int iy0 = std::max(0, std::min(PSP_H, int(std::floor(sy0 + 0.5f))));
+    int ix1 = std::max(0, std::min(PSP_W, int(std::floor(sx1 + 0.5f))));
+    int iy1 = std::max(0, std::min(PSP_H, int(std::floor(sy1 + 0.5f))));
+    if (ix1 <= ix0 || iy1 <= iy0) return;
+    if (!bind_texture(tex_id)) return;
+
+    const int SLICE_W = 64;
+    int width = ix1 - ix0;
+    int slices = (width + SLICE_W - 1) / SLICE_W;
+    size_t vbytes = size_t(slices) * 2u * sizeof(TexColorVertex2D);
+    if (!gu_has_space(vbytes)) return;
+
+    TexColorVertex2D* vt = static_cast<TexColorVertex2D*>(sceGuGetMemory(vbytes));
+    for (int s = 0; s < slices; ++s) {
+        int x0 = ix0 + s * SLICE_W;
+        int x1 = std::min(ix1, x0 + SLICE_W);
+        float t0 = float(x0 - ix0) / float(width);
+        float t1 = float(x1 - ix0) / float(width);
+        float su0 = fu0 + (fu1 - fu0) * t0;
+        float su1 = fu0 + (fu1 - fu0) * t1;
+        vt[s * 2 + 0] = {su0, fv0, tint_rgba, int16_t(x0), int16_t(iy0), 0, 0};
+        vt[s * 2 + 1] = {su1, fv1, tint_rgba, int16_t(x1), int16_t(iy1), 0, 0};
+    }
+    sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D,
+                   slices * 2, nullptr, vt);
 }
 
 void plat_draw_text_screen(int sx, int sy, const char* text, uint32_t rgba, int scale) {
-    if (!text || !text[0]) return;
-    int pixel_count = 0;
-    for (const char* p = text; *p; ++p) {
-        unsigned char ch = static_cast<unsigned char>(*p);
-        if (ch >= 32 && ch <= 126) {
-            const uint8_t* glyph = FONT8X8_DATA[ch - 32];
-            for (int row = 0; row < 8; ++row) {
-                uint8_t bits = glyph[row];
-                for (int col = 0; col < 8; ++col) {
-                    if (bits & (0x80 >> col)) ++pixel_count;
-                }
-            }
-        }
-    }
-    if (pixel_count == 0) return;
+    if (!text || !text[0] || scale <= 0) return;
 
-    sceGuScissor(0, 0, PSP_W, PSP_H);
-    sceGuDisable(GU_TEXTURE_2D);
-    ColorVertex2D* verts = static_cast<ColorVertex2D*>(sceGuGetMemory(size_t(pixel_count) * 2 * sizeof(ColorVertex2D)));
-    int idx = 0;
+    int run_count = 0;
     int cx = sx;
     for (const char* p = text; *p; ++p) {
         unsigned char ch = static_cast<unsigned char>(*p);
         if (ch >= 32 && ch <= 126) {
             const uint8_t* glyph = FONT8X8_DATA[ch - 32];
             for (int row = 0; row < 8; ++row) {
+                int ry0 = std::max(0, sy + row * scale);
+                int ry1 = std::min(PSP_H, sy + (row + 1) * scale);
+                if (ry1 <= ry0) continue;
                 uint8_t bits = glyph[row];
-                for (int col = 0; col < 8; ++col) {
-                    if (bits & (0x80 >> col)) {
-                        int16_t px = int16_t(cx + col * scale);
-                        int16_t py = int16_t(sy + row * scale);
-                        verts[idx++] = {rgba, px, py, 0, 0};
-                        verts[idx++] = {rgba, int16_t(px + scale), int16_t(py + scale), 0, 0};
+                int col = 0;
+                while (col < 8) {
+                    if (!(bits & (0x80 >> col))) { ++col; continue; }
+                    int c0 = col;
+                    while (col < 8 && (bits & (0x80 >> col))) ++col;
+                    int rx0 = std::max(0, cx + c0 * scale);
+                    int rx1 = std::min(PSP_W, cx + col * scale);
+                    if (rx1 > rx0) ++run_count;
+                }
+            }
+        }
+        cx += 8 * scale;
+    }
+    if (run_count == 0) return;
+    size_t vbytes = size_t(run_count) * 2u * sizeof(ColorVertex2D);
+    if (!gu_has_space(vbytes)) return;
+
+    sceGuScissor(0, 0, PSP_W, PSP_H);
+    sceGuDisable(GU_TEXTURE_2D);
+    ColorVertex2D* verts = static_cast<ColorVertex2D*>(sceGuGetMemory(vbytes));
+    int idx = 0;
+    cx = sx;
+    for (const char* p = text; *p; ++p) {
+        unsigned char ch = static_cast<unsigned char>(*p);
+        if (ch >= 32 && ch <= 126) {
+            const uint8_t* glyph = FONT8X8_DATA[ch - 32];
+            for (int row = 0; row < 8; ++row) {
+                int ry0 = std::max(0, sy + row * scale);
+                int ry1 = std::min(PSP_H, sy + (row + 1) * scale);
+                if (ry1 <= ry0) continue;
+                uint8_t bits = glyph[row];
+                int col = 0;
+                while (col < 8) {
+                    if (!(bits & (0x80 >> col))) { ++col; continue; }
+                    int c0 = col;
+                    while (col < 8 && (bits & (0x80 >> col))) ++col;
+                    int rx0 = std::max(0, cx + c0 * scale);
+                    int rx1 = std::min(PSP_W, cx + col * scale);
+                    if (rx1 > rx0) {
+                        verts[idx++] = {rgba, int16_t(rx0), int16_t(ry0), 0, 0};
+                        verts[idx++] = {rgba, int16_t(rx1), int16_t(ry1), 0, 0};
                     }
                 }
             }
@@ -439,6 +588,7 @@ static int psp_audio_thread(SceSize args, void* argp) {
     bool vf_open = false;
     int vf_channels = 2;
     long vf_rate = 44100;
+    int cur_bit_sec = -1;
     int buf_idx = 0;
     int16_t raw_ogg[1024 * 2];
 
@@ -460,17 +610,24 @@ static int psp_audio_thread(SceSize args, void* argp) {
         if (do_stop && vf_open) {
             ov_clear(&vf);
             vf_open = false;
+            cur_bit_sec = -1;
         }
         if (!next_bgm.empty()) {
             if (vf_open) {
                 ov_clear(&vf);
                 vf_open = false;
+                cur_bit_sec = -1;
             }
             if (ov_fopen(next_bgm.c_str(), &vf) == 0) {
                 vorbis_info* vi = ov_info(&vf, -1);
-                vf_channels = (vi && vi->channels == 1) ? 1 : 2;
-                vf_rate = (vi && vi->rate > 0) ? vi->rate : 44100;
-                vf_open = true;
+                if (vi && (vi->channels == 1 || vi->channels == 2) && vi->rate > 0) {
+                    vf_channels = vi->channels;
+                    vf_rate = vi->rate;
+                    cur_bit_sec = -1;
+                    vf_open = true;
+                } else {
+                    ov_clear(&vf);
+                }
             }
         }
 
@@ -479,40 +636,75 @@ static int psp_audio_thread(SceSize args, void* argp) {
 
         // 1. Decode looping OGG BGM into out (70% volume)
         if (vf_open) {
-            int need_frames = (vf_rate <= 24000) ? 512 : 1024;
+            bool exact_44k = (vf_rate == 44100);
+            int need_frames = exact_44k
+                                  ? 1024
+                                  : std::max(1, std::min(1024, int((int64_t(1024) * int64_t(vf_rate) + 22050) / 44100)));
             int bytes_per_frame = vf_channels * 2;
             int need_bytes = need_frames * bytes_per_frame;
             int got_bytes = 0;
             int bit_sec = 0;
+            bool looped = false;
+            int holes = 0;
             while (got_bytes < need_bytes) {
                 long r = ov_read(&vf, reinterpret_cast<char*>(raw_ogg) + got_bytes,
                                  need_bytes - got_bytes, 0, 2, 1, &bit_sec);
                 if (r == 0) {
-                    if (ov_pcm_seek(&vf, 0) != 0) break;
+                    if (looped || ov_pcm_seek(&vf, 0) != 0) break;
+                    looped = true;
+                } else if (r == OV_HOLE) {
+                    if (++holes > 8) break;
+                    continue;
                 } else if (r < 0) {
+                    ov_clear(&vf);
+                    vf_open = false;
+                    cur_bit_sec = -1;
                     break;
                 } else {
+                    if (cur_bit_sec != -1 && bit_sec != cur_bit_sec) {
+                        vorbis_info* vi = ov_info(&vf, bit_sec);
+                        if (!vi || (vi->channels != 1 && vi->channels != 2) || vi->rate <= 0) {
+                            ov_clear(&vf);
+                            vf_open = false;
+                            cur_bit_sec = -1;
+                            break;
+                        }
+                        if (vi->channels != vf_channels || vi->rate != vf_rate) {
+                            vf_channels = vi->channels;
+                            vf_rate = vi->rate;
+                            cur_bit_sec = bit_sec;
+                            got_bytes += int(r);
+                            break;
+                        }
+                    }
+                    cur_bit_sec = bit_sec;
                     got_bytes += int(r);
                 }
             }
-            int got_frames = got_bytes / bytes_per_frame;
-            if (vf_rate <= 24000) {
-                for (int i = 0; i < got_frames && (i * 2 + 1) < 1024; ++i) {
-                    int16_t l = (vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2];
-                    int16_t r = (vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2 + 1];
-                    int16_t sl = int16_t((int32_t(l) * 7) / 10);
-                    int16_t sr = int16_t((int32_t(r) * 7) / 10);
-                    out[(i * 2) * 2]     = sl;
-                    out[(i * 2) * 2 + 1] = sr;
-                    out[(i * 2 + 1) * 2]     = sl;
-                    out[(i * 2 + 1) * 2 + 1] = sr;
-                }
-            } else {
-                for (int i = 0; i < got_frames && i < 1024; ++i) {
-                    int16_t l = (vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2];
-                    int16_t r = (vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2 + 1];
-                    out[i * 2]     = int16_t((int32_t(l) * 7) / 10);
-                    out[i * 2 + 1] = int16_t((int32_t(r) * 7) / 10);
+            if (bytes_per_frame > 0) {
+                int got_frames = got_bytes / bytes_per_frame;
+                if (exact_44k) {
+                    for (int i = 0; i < got_frames && i < 1024; ++i) {
+                        int16_t l = (vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2];
+                        int16_t r = (vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2 + 1];
+                        out[i * 2]     = int16_t((int32_t(l) * 7) / 10);
+                        out[i * 2 + 1] = int16_t((int32_t(r) * 7) / 10);
+                    }
+                } else if (got_frames > 0) {
+                    for (int i = 0; i < 1024; ++i) {
+                        float src_pos = (float(i) * float(got_frames - 1)) / 1023.0f;
+                        int i0 = int(src_pos);
+                        int i1 = std::min(got_frames - 1, i0 + 1);
+                        float frac = src_pos - float(i0);
+                        int16_t l0 = (vf_channels == 1) ? raw_ogg[i0] : raw_ogg[i0 * 2];
+                        int16_t r0 = (vf_channels == 1) ? raw_ogg[i0] : raw_ogg[i0 * 2 + 1];
+                        int16_t l1 = (vf_channels == 1) ? raw_ogg[i1] : raw_ogg[i1 * 2];
+                        int16_t r1 = (vf_channels == 1) ? raw_ogg[i1] : raw_ogg[i1 * 2 + 1];
+                        float fl = float(l0) + (float(l1) - float(l0)) * frac;
+                        float fr = float(r0) + (float(r1) - float(r0)) * frac;
+                        out[i * 2]     = int16_t((int32_t(fl) * 7) / 10);
+                        out[i * 2 + 1] = int16_t((int32_t(fr) * 7) / 10);
+                    }
                 }
             }
         }
@@ -537,7 +729,9 @@ static int psp_audio_thread(SceSize args, void* argp) {
         }
         if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
 
-        sceAudioOutputBlocking(g_psp_audio_ch, PSP_AUDIO_VOLUME_MAX, out);
+        if (sceAudioOutputBlocking(g_psp_audio_ch, PSP_AUDIO_VOLUME_MAX, out) < 0) {
+            sceKernelDelayThread(10000);
+        }
         buf_idx ^= 1;
     }
 
@@ -553,12 +747,32 @@ bool plat_audio_init(const std::string& data_root) {
     if (g_psp_audio_ch < 0) return false;
     if (g_psp_audio_sema < 0) {
         g_psp_audio_sema = sceKernelCreateSema("iwbtgr_audio_sema", 0, 1, 1, nullptr);
+        if (g_psp_audio_sema < 0) {
+            sceAudioChRelease(g_psp_audio_ch);
+            g_psp_audio_ch = -1;
+            return false;
+        }
     }
     if (!g_psp_audio_running) {
+        g_psp_audio_thid = sceKernelCreateThread("iwbtgr_audio", psp_audio_thread, 0x12, 0x10000,
+                                                 PSP_THREAD_ATTR_USER, nullptr);
+        if (g_psp_audio_thid < 0) {
+            sceKernelDeleteSema(g_psp_audio_sema);
+            g_psp_audio_sema = -1;
+            sceAudioChRelease(g_psp_audio_ch);
+            g_psp_audio_ch = -1;
+            return false;
+        }
         g_psp_audio_running = 1;
-        g_psp_audio_thid = sceKernelCreateThread("iwbtgr_audio", psp_audio_thread, 0x12, 0x10000, 0, nullptr);
-        if (g_psp_audio_thid >= 0) {
-            sceKernelStartThread(g_psp_audio_thid, 0, nullptr);
+        if (sceKernelStartThread(g_psp_audio_thid, 0, nullptr) < 0) {
+            g_psp_audio_running = 0;
+            sceKernelDeleteThread(g_psp_audio_thid);
+            g_psp_audio_thid = -1;
+            sceKernelDeleteSema(g_psp_audio_sema);
+            g_psp_audio_sema = -1;
+            sceAudioChRelease(g_psp_audio_ch);
+            g_psp_audio_ch = -1;
+            return false;
         }
     }
     return true;
@@ -568,8 +782,12 @@ void plat_audio_shutdown() {
     if (g_psp_audio_running) {
         g_psp_audio_running = 0;
         if (g_psp_audio_thid >= 0) {
-            sceKernelWaitThreadEnd(g_psp_audio_thid, nullptr);
-            sceKernelDeleteThread(g_psp_audio_thid);
+            SceUInt timeout = 500000;
+            if (sceKernelWaitThreadEnd(g_psp_audio_thid, &timeout) < 0) {
+                sceKernelTerminateDeleteThread(g_psp_audio_thid);
+            } else {
+                sceKernelDeleteThread(g_psp_audio_thid);
+            }
             g_psp_audio_thid = -1;
         }
     }
@@ -581,9 +799,17 @@ void plat_audio_shutdown() {
         sceAudioChRelease(g_psp_audio_ch);
         g_psp_audio_ch = -1;
     }
-    for (int v = 0; v < MAX_PSP_VOICES; ++v) g_psp_voices[v].active = false;
+    for (int v = 0; v < MAX_PSP_VOICES; ++v) {
+        g_psp_voices[v].active = false;
+        g_psp_voices[v].data = nullptr;
+        g_psp_voices[v].total_samples = 0;
+        g_psp_voices[v].pos = 0;
+    }
     g_psp_sfx_pcm.clear();
     g_psp_bgm_current.clear();
+    g_psp_bgm_pending.clear();
+    g_psp_bgm_dirty = false;
+    g_psp_bgm_stop = false;
 }
 
 void plat_play_sfx(const char* name) {
@@ -596,35 +822,68 @@ void plat_play_sfx(const char* name) {
         std::string p2 = g_psp_audio_root + "/sounds/" + key + ".wav";
         bool ok = plat_read_file(p1, raw) || plat_read_file(p2, raw);
         std::vector<int16_t> pcm;
-        if (ok && raw.size() > 44 && std::memcmp(raw.data(), "RIFF", 4) == 0) {
-            uint16_t ch = 0, bps = 0;
-            std::memcpy(&ch, raw.data() + 22, 2);
-            std::memcpy(&bps, raw.data() + 34, 2);
-            if (bps == 16 && (ch == 1 || ch == 2)) {
-                size_t pos = 12;
-                while (pos + 8 <= raw.size()) {
-                    uint32_t csz = 0;
-                    std::memcpy(&csz, raw.data() + pos + 4, 4);
-                    if (std::memcmp(raw.data() + pos, "data", 4) == 0) {
-                        size_t dstart = pos + 8;
-                        size_t dbytes = std::min(size_t(csz), raw.size() - dstart);
-                        size_t samples = dbytes / 2;
-                        if (ch == 2) {
-                            pcm.resize(samples);
-                            std::memcpy(pcm.data(), raw.data() + dstart, samples * 2);
-                        } else {
-                            pcm.resize(samples * 2);
-                            for (size_t s = 0; s < samples; ++s) {
-                                int16_t v = 0;
-                                std::memcpy(&v, raw.data() + dstart + s * 2, 2);
-                                pcm[s * 2] = v;
-                                pcm[s * 2 + 1] = v;
+        if (ok && raw.size() >= 44u &&
+            std::memcmp(raw.data(), "RIFF", 4) == 0 &&
+            std::memcmp(raw.data() + 8, "WAVE", 4) == 0) {
+            bool have_fmt = false;
+            uint16_t audio_fmt = 0, ch = 0, bps = 0;
+            uint32_t sample_rate = 0;
+            size_t pos = 12;
+            while (pos + 8 <= raw.size()) {
+                uint32_t csz = 0;
+                std::memcpy(&csz, raw.data() + pos + 4, 4);
+                if (size_t(csz) > raw.size() - (pos + 8)) break;
+                if (std::memcmp(raw.data() + pos, "fmt ", 4) == 0 && csz >= 16u) {
+                    std::memcpy(&audio_fmt, raw.data() + pos + 8, 2);
+                    std::memcpy(&ch, raw.data() + pos + 10, 2);
+                    std::memcpy(&sample_rate, raw.data() + pos + 12, 4);
+                    std::memcpy(&bps, raw.data() + pos + 22, 2);
+                    have_fmt = true;
+                } else if (std::memcmp(raw.data() + pos, "data", 4) == 0 &&
+                           have_fmt && audio_fmt == 1 && bps == 16 &&
+                           (ch == 1 || ch == 2) && sample_rate > 0) {
+                    size_t dstart = pos + 8;
+                    size_t dbytes = size_t(csz);
+                    size_t samples = dbytes / 2u;
+                    std::vector<int16_t> decoded;
+                    if (ch == 2) {
+                        samples &= ~size_t(1u);
+                        decoded.resize(samples);
+                        if (samples > 0) {
+                            std::memcpy(decoded.data(), raw.data() + dstart, samples * 2u);
+                        }
+                    } else {
+                        decoded.resize(samples * 2u);
+                        for (size_t s = 0; s < samples; ++s) {
+                            int16_t v = 0;
+                            std::memcpy(&v, raw.data() + dstart + s * 2u, 2);
+                            decoded[s * 2u] = v;
+                            decoded[s * 2u + 1u] = v;
+                        }
+                    }
+                    if (sample_rate == 44100u || decoded.size() < 4u) {
+                        pcm.swap(decoded);
+                    } else {
+                        size_t in_frames = decoded.size() / 2u;
+                        size_t out_frames = size_t((uint64_t(in_frames) * 44100ull) / uint64_t(sample_rate));
+                        if (out_frames > 0) {
+                            pcm.resize(out_frames * 2u);
+                            for (size_t f = 0; f < out_frames; ++f) {
+                                float sp = (float(f) * float(sample_rate)) / 44100.0f;
+                                size_t i0 = size_t(sp);
+                                if (i0 >= in_frames) i0 = in_frames - 1u;
+                                size_t i1 = std::min(in_frames - 1u, i0 + 1u);
+                                float frac = sp - float(i0);
+                                float l = float(decoded[i0 * 2u]) + (float(decoded[i1 * 2u]) - float(decoded[i0 * 2u])) * frac;
+                                float r = float(decoded[i0 * 2u + 1u]) + (float(decoded[i1 * 2u + 1u]) - float(decoded[i0 * 2u + 1u])) * frac;
+                                pcm[f * 2u] = int16_t(l);
+                                pcm[f * 2u + 1u] = int16_t(r);
                             }
                         }
-                        break;
                     }
-                    pos += 8 + csz;
+                    break;
                 }
+                pos += 8 + size_t(csz) + (size_t(csz) & 1u);
             }
         }
         it = g_psp_sfx_pcm.emplace(key, std::move(pcm)).first;
@@ -633,10 +892,17 @@ void plat_play_sfx(const char* name) {
     if (buf.empty()) return;
 
     if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
-    int slot = 0;
+    int slot = -1;
+    size_t oldest_pos = 0;
+    int oldest_slot = 0;
     for (int v = 0; v < MAX_PSP_VOICES; ++v) {
         if (!g_psp_voices[v].active) { slot = v; break; }
+        if (g_psp_voices[v].pos >= oldest_pos) {
+            oldest_pos = g_psp_voices[v].pos;
+            oldest_slot = v;
+        }
     }
+    if (slot < 0) slot = oldest_slot;
     g_psp_voices[slot].data = buf.data();
     g_psp_voices[slot].total_samples = buf.size();
     g_psp_voices[slot].pos = 0;
@@ -645,7 +911,11 @@ void plat_play_sfx(const char* name) {
 }
 
 void plat_play_bgm(const char* name) {
-    if (!name || !name[0] || g_psp_audio_ch < 0) return;
+    if (!name || !name[0]) {
+        plat_stop_bgm();
+        return;
+    }
+    if (g_psp_audio_ch < 0) return;
     std::string track(name);
     if (track == g_psp_bgm_current) return;
     g_psp_bgm_current = track;

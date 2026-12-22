@@ -177,6 +177,57 @@ bool plat_upload_texture(int tex_id, const PtexImage& img) {
     return true;
 }
 
+bool plat_upload_ptex_file(int tex_id, const std::string& full_path,
+                           uint16_t& out_src_w, uint16_t& out_src_h, size_t& out_ram_bytes) {
+    if (tex_id < 0) return false;
+    FILE* f = std::fopen(full_path.c_str(), "rb");
+    if (!f) return false;
+
+    PtexHeader hdr;
+    if (std::fread(&hdr, 1, sizeof(hdr), f) != sizeof(hdr) ||
+        std::memcmp(hdr.magic, "PTEX", 4) != 0 ||
+        hdr.tex_w == 0 || hdr.tex_h == 0 ||
+        (hdr.format != PTEX_T8_CLUT && hdr.format != PTEX_RGBA8888)) {
+        std::fclose(f);
+        return false;
+    }
+
+    size_t count = size_t(hdr.tex_w) * size_t(hdr.tex_h);
+    size_t expected_pix = (hdr.format == PTEX_T8_CLUT) ? count : (count * 4u);
+    if ((hdr.format == PTEX_T8_CLUT && hdr.palette_size < 1024u) ||
+        hdr.pixel_size < expected_pix) {
+        std::fclose(f);
+        return false;
+    }
+
+    PtexImage img;
+    img.tex_w = hdr.tex_w;
+    img.tex_h = hdr.tex_h;
+    img.src_w = hdr.src_w;
+    img.src_h = hdr.src_h;
+    img.format = hdr.format;
+
+    if (hdr.palette_size > 0) {
+        img.palette.resize(size_t(hdr.palette_size));
+        if (std::fread(img.palette.data(), 1, img.palette.size(), f) != img.palette.size()) {
+            std::fclose(f);
+            return false;
+        }
+    }
+    img.pixels.resize(size_t(hdr.pixel_size));
+    if (std::fread(img.pixels.data(), 1, img.pixels.size(), f) != img.pixels.size()) {
+        std::fclose(f);
+        return false;
+    }
+    std::fclose(f);
+
+    if (!plat_upload_texture(tex_id, img)) return false;
+    out_src_w = hdr.src_w;
+    out_src_h = hdr.src_h;
+    out_ram_bytes = size_t(hdr.palette_size) + size_t(hdr.pixel_size);
+    return true;
+}
+
 void plat_free_texture(int tex_id) {
     if (tex_id < 0 || tex_id >= int(g_textures.size())) return;
     g_textures[tex_id].rgba.clear();

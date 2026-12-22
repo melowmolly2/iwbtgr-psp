@@ -54,6 +54,8 @@ bool plat_should_quit();
 uint32_t plat_poll_input();
 
 bool plat_upload_texture(int tex_id, const PtexImage& img);
+bool plat_upload_ptex_file(int tex_id, const std::string& full_path,
+                           uint16_t& out_src_w, uint16_t& out_src_h, size_t& out_ram_bytes);
 void plat_free_texture(int tex_id);
 void plat_free_textures();
 

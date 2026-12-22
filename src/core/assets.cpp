@@ -36,7 +36,11 @@ bool AssetManager::load_ptex(const std::string& full_path, PtexImage& out) {
         out.palette.assign(data.data() + off, data.data() + off + hdr.palette_size);
         off += hdr.palette_size;
     }
-    out.pixels.assign(data.data() + off, data.data() + off + hdr.pixel_size);
+    if (hdr.pixel_size > 0) {
+        std::memmove(data.data(), data.data() + off, hdr.pixel_size);
+    }
+    data.resize(hdr.pixel_size);
+    out.pixels.swap(data);
     return true;
 }
 
@@ -123,18 +127,15 @@ bool AssetManager::load_sprites(const std::string& assets_root) {
 bool AssetManager::ensure_texture(int tex_id) {
     if (tex_id < 0 || tex_id >= int(texture_paths_.size())) return true;
     if (texture_loaded_[tex_id]) return true;
-    PtexImage img;
     std::string full_tex = assets_root_ + "/" + texture_paths_[tex_id];
-    if (!load_ptex(full_tex, img)) {
+    uint16_t src_w = 0, src_h = 0;
+    size_t bytes = 0;
+    if (!plat_upload_ptex_file(tex_id, full_tex, src_w, src_h, bytes)) {
+        std::fprintf(stderr, "Failed to stream/upload texture %d (%s)\n", tex_id, full_tex.c_str());
         return false;
     }
-    if (!plat_upload_texture(tex_id, img)) {
-        std::fprintf(stderr, "Failed to upload texture %d (%s)\n", tex_id, full_tex.c_str());
-        return false;
-    }
-    texture_sizes_[tex_id] = std::make_pair(img.src_w, img.src_h);
+    texture_sizes_[tex_id] = std::make_pair(src_w, src_h);
     texture_loaded_[tex_id] = 1;
-    size_t bytes = img.palette.size() + img.pixels.size();
     texture_ram_bytes_[tex_id] = bytes;
     total_tex_ram_bytes_ += bytes;
     ++loaded_tex_count_;

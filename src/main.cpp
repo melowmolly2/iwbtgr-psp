@@ -200,16 +200,32 @@ static int run_headless_test(const std::string& assets_root) {
     plat_save_screenshot("screenshot_rDracula_fight.bmp");
     std::printf("PASS: Dracula boss AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
 
-    // Verify Mecha Birdo AI (room 13)
+    // Verify Mecha Birdo AI (room 13) + solid cloud floor keeps Kid alive
     engine.change_room(13, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
     for (int f = 0; f < 105; ++f) engine.step(0);
+    if (!engine.player().alive) {
+        std::fprintf(stderr, "FAIL: Kid died in rMechaBirdoBoss (y=%.1f)\n", engine.player().y);
+        return 1;
+    }
     if (engine.active_enemy_bullets() < 1) {
         std::fprintf(stderr, "FAIL: Mecha Birdo did not fire projectiles\n");
         return 1;
     }
+    // Verify Kid turnaround next to left wall (x=-32..0) does not stick/embed
+    engine.set_player_pos_for_test(6.0f, 520.0f);
+    engine.step(BTN_LEFT);
+    float x_wall = engine.player().x;
+    engine.step(BTN_RIGHT);
+    if (engine.player().x <= x_wall + 1.0f) {
+        std::fprintf(stderr, "FAIL: Kid stuck against wall on turnaround (%.2f -> %.2f)\n",
+                     x_wall, engine.player().x);
+        return 1;
+    }
+    std::printf("PASS: wall turnaround clean (%.2f -> %.2f)\n", x_wall, engine.player().x);
     engine.render();
     plat_save_screenshot("screenshot_rMechaBirdo_fight.bmp");
-    std::printf("PASS: Mecha Birdo boss AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
+    std::printf("PASS: Mecha Birdo boss AI active & Kid alive (enemy_bullets=%d, y=%.1f)\n",
+                engine.active_enemy_bullets(), engine.player().y);
 
     // Verify Bowser / ClownCar AI (room 10)
     engine.change_room(10, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
@@ -272,6 +288,67 @@ static int run_headless_test(const std::string& assets_root) {
     plat_save_screenshot("screenshot_rDragon_fight.bmp");
     std::printf("PASS: Mecha Dragon boss AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
 
+    // Verify Mike Tyson boss AI (rGuy1, room 0, arena x=3200..4000)
+    engine.change_room(0, true, 3264.0f, true, 300.0f, 0.0f, 0.0f, false);
+    const RuntimeInstance* tyson = engine.find_instance_by_hex(0x001D9703u);
+    engine.step(BTN_SKIP);
+    for (int f = 0; f < 470; ++f) {
+        if (tyson && std::fabs(engine.player().x - tyson->x) < 120.0f) {
+            float safe_x = (tyson->x < 3600.0f) ? 3936.0f : 3264.0f;
+            engine.set_player_pos_for_test(safe_x, 300.0f);
+        }
+        engine.step(0);
+    }
+    if (!engine.player().alive) {
+        std::fprintf(stderr, "FAIL: Kid died in Mike Tyson arena (p=(%.0f,%.0f))\n",
+                     engine.player().x, engine.player().y);
+        return 1;
+    }
+    if (engine.active_enemy_bullets() < 1) {
+        std::fprintf(stderr, "FAIL: Mike Tyson did not fire projectiles (alive=%d, p=(%.0f,%.0f))\n",
+                     engine.player().alive ? 1 : 0, engine.player().x, engine.player().y);
+        return 1;
+    }
+    std::printf("PASS: Mike Tyson boss AI active & arena solid (enemy_bullets=%d, p=(%.0f,%.0f))\n",
+                engine.active_enemy_bullets(), engine.player().x, engine.player().y);
+
+    // Verify negative-scale bodies_collide accuracy (sprBlockNise 0x0000BF30 at 4768,1600 yscale=-1)
+    const RuntimeInstance* neg_inst = engine.find_instance_by_hex(0x0000BF30u);
+    int mask_id = engine.assets().find_sprite("sprMask");
+    if (!neg_inst || mask_id < 0) {
+        std::fprintf(stderr, "FAIL: negative-scale test instance 0x0000BF30 or sprMask missing\n");
+        return 1;
+    }
+    CollBody nb = {neg_inst->x, neg_inst->y, neg_inst->xscale, neg_inst->yscale, neg_inst->sprite_id, 0};
+    CollBody pb_hit = {4784.0f, 1580.0f, 1.0f, 1.0f, mask_id, 0};
+    CollBody pb_miss = {4784.0f, 1616.0f, 1.0f, 1.0f, mask_id, 0};
+    if (!bodies_collide(engine.assets(), pb_hit, nb) || bodies_collide(engine.assets(), pb_miss, nb)) {
+        std::fprintf(stderr, "FAIL: negative-scale bodies_collide mismatch\n");
+        return 1;
+    }
+    std::printf("PASS: negative-scale collision bounds exact\n");
+
+    // Verify rGuyEntrance EntranceTele (0x000E067C) locks without 6 orbs and unlocks with all 6
+    engine.set_boss_orbs_for_test(0);
+    engine.change_room(8, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    const RuntimeInstance* tele_locked = engine.find_instance_by_hex(0x000E067Cu);
+    if (!tele_locked || tele_locked->warp_room_id != -1) {
+        std::fprintf(stderr, "FAIL: EntranceTele should be locked without 6 boss orbs (warp=%d)\n",
+                     tele_locked ? int(tele_locked->warp_room_id) : -999);
+        return 1;
+    }
+    engine.set_boss_orbs_for_test(ORB_TYSON | ORB_MOTHER | ORB_BOWSER | ORB_BIRDO | ORB_DRACULA | ORB_KRAIDGIEF);
+    engine.change_room(0, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    engine.change_room(8, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    const RuntimeInstance* tele_open = engine.find_instance_by_hex(0x000E067Cu);
+    if (!tele_open || tele_open->warp_room_id != 9) {
+        std::fprintf(stderr, "FAIL: EntranceTele should unlock rGuyRoad (9) with 6 boss orbs (warp=%d)\n",
+                     tele_open ? int(tele_open->warp_room_id) : -999);
+        return 1;
+    }
+    engine.set_boss_orbs_for_test(0);
+    std::printf("PASS: EntranceTele orb gate verified (locked=-1, unlocked=9)\n");
+
     float peak_mb = float(engine.assets().peak_tex_ram_bytes()) / (1024.0f * 1024.0f);
     std::printf("PASS: Peak streamed texture RAM across all 22 rooms = %.2f MB (PSP-1000 friendly: %s)\n",
                 peak_mb, (peak_mb < 16.0f) ? "YES" : "NO");
@@ -310,8 +387,9 @@ int main(int argc, char** argv) {
         size_t slash = exe_path.find_last_of("/\\");
         if (slash != std::string::npos) {
             std::string dir = exe_path.substr(0, slash + 1);
-            std::vector<uint8_t> probe;
-            if (plat_read_file(dir + "assets/sprites.bin", probe)) {
+            FILE* f = std::fopen((dir + "assets/sprites.bin").c_str(), "rb");
+            if (f) {
+                std::fclose(f);
                 assets_root = dir + "assets";
             }
         }

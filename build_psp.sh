@@ -22,5 +22,6 @@ rm -rf dist-psp/IWBTGR
 mkdir -p dist-psp/IWBTGR
 cp build-psp/EBOOT.PBP dist-psp/IWBTGR/EBOOT.PBP
 cp -r assets dist-psp/IWBTGR/assets
+if [ -d data ]; then cp -r data dist-psp/IWBTGR/data; fi
 
 echo "DONE! Copy dist-psp/IWBTGR/ to ms0:/PSP/GAME/IWBTGR/ (or open EBOOT.PBP in PPSSPP)."

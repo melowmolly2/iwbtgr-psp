@@ -32,6 +32,9 @@ jobs:
           cp build_psp/EBOOT.PBP dist/IWBTGR/
           cp -r assets dist/IWBTGR/assets
           if [ -d data ]; then cp -r data dist/IWBTGR/data; fi
+          test -s dist/IWBTGR/EBOOT.PBP
+          test -s dist/IWBTGR/assets/sprites.bin
+          test -d dist/IWBTGR/data
           ls -lh dist/IWBTGR/
 
       - name: Upload IWBTGR-PSP artifact
