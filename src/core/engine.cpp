@@ -3368,7 +3368,7 @@ void GameEngine::render() {
         plat_draw_rect_screen(0, 0, PSP_W, PSP_H, make_rgba(8, 10, 20, 220));
         plat_draw_text_screen(88, 28, "I WANNA BE THE GUY", make_rgba(255, 80, 80), 2);
         plat_draw_text_screen(128, 52, "REMASTERED 1.5.3 - PSP PORT", make_rgba(220, 220, 240), 1);
-        plat_draw_text_screen(92, 66, "MILESTONE 5: ALL 22 ROOMS + 8 BOSSES", make_rgba(150, 200, 255), 1);
+        plat_draw_text_screen(100, 66, "ALL 22 ROOMS + 8 BOSSES + BOSS RUSH", make_rgba(150, 200, 255), 1);
 
         int y = 88;
         int idx = 0;
@@ -3395,8 +3395,8 @@ void GameEngine::render() {
         int mx = std::max(8, (PSP_W - int(std::strlen(mem)) * 8) / 2);
         plat_draw_text_screen(mx, 254, mem, make_rgba(110, 180, 130), 1);
     } else if (state_ == STATE_PAUSED) {
-        plat_draw_rect_screen(140, 52, 200, 166, make_rgba(0, 0, 0, 225));
-        plat_draw_text_screen(212, 66, "PAUSED", make_rgba(255, 255, 255), 1);
+        plat_draw_rect_screen(128, 48, 224, 176, make_rgba(0, 0, 0, 225));
+        plat_draw_text_screen(216, 60, "PAUSED", make_rgba(255, 255, 255), 1);
         const char* opts[5] = {
             "RESUME",
             "RETRY SAVE",
@@ -3407,12 +3407,12 @@ void GameEngine::render() {
         for (int i = 0; i < 5; ++i) {
             bool sel = (i == pause_cursor_);
             uint32_t col = sel ? make_rgba(255, 255, 100) : make_rgba(200, 200, 200);
-            if (sel) plat_draw_text_screen(158, 106 + i * 20, ">", col, 1);
-            plat_draw_text_screen(172, 106 + i * 20, opts[i], col, 1);
+            if (sel) plat_draw_text_screen(148, 86 + i * 18, ">", col, 1);
+            plat_draw_text_screen(162, 86 + i * 18, opts[i], col, 1);
         }
         char dline[48];
         std::snprintf(dline, sizeof(dline), "DEATHS: %d  DIFF: %d", deaths_, diff_);
-        plat_draw_text_screen(164, 190, dline, make_rgba(180, 180, 200), 1);
+        plat_draw_text_screen(164, 192, dline, make_rgba(180, 180, 200), 1);
     }
 
     plat_end_frame();
