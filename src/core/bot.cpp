@@ -177,12 +177,22 @@ uint32_t BossRushBot::step_combat(const GameEngine& engine,
         if (!compute_bbox(assets, {inst.x, inst.y, inst.xscale, inst.yscale, sid, int(inst.image_index)}, r)) {
             continue;
         }
-        // Skip distant hazards to keep lookahead fast & focused
-        if (r.right < p.x - 260.0f || r.left > p.x + 260.0f ||
-            r.bottom < p.y - 260.0f || r.top > p.y + 260.0f) {
+        // Skip distant hazards to keep lookahead fast & focused (wider window for fast Phase 2 Bowser)
+        float range = (inst.obj_type == OBJ_CLOWN_CAR) ? 340.0f : 260.0f;
+        if (r.right < p.x - range || r.left > p.x + range ||
+            r.bottom < p.y - range || r.top > p.y + range) {
             continue;
         }
-        haz[nhaz++] = {float(r.left), float(r.top), float(r.right), float(r.bottom), inst.hspeed, inst.vspeed, 14.0f};
+        float hvx = inst.hspeed;
+        float hvy = inst.vspeed;
+        float hmargin = 14.0f;
+        if (inst.obj_type == OBJ_CLOWN_CAR && inst.phase == 1) {
+            // engine.cpp adds an extra 0.45x hspeed/vspeed delta in Bowser Phase 2
+            hvx *= 1.45f;
+            hvy *= 1.45f;
+            hmargin = 18.0f;
+        }
+        haz[nhaz++] = {float(r.left), float(r.top), float(r.right), float(r.bottom), hvx, hvy, hmargin};
     }
 
     // 3. Optional extra boss danger box (e.g., Mike Tyson punch)
@@ -250,7 +260,7 @@ uint32_t BossRushBot::step_combat(const GameEngine& engine,
                     float tx1 = h.x1 + h.vx * float(t);
                     float ty1 = h.y1 + h.vy * float(t);
                     if (rect_hits(sx, sy, 5.0f, 12.0f, 8.0f, tx0, ty0, tx1, ty1, h.margin)) {
-                        score += 1000000.0f + float(14 - t) * 100000.0f;
+                        score += 1000000.0f + float(24 - t) * 100000.0f;
                     }
                     float dsq = rect_dist_sq(sx, sy, tx0, ty0, tx1, ty1);
                     if (dsq < min_dist_sq) min_dist_sq = dsq;
@@ -478,17 +488,49 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
         return out_btn;
     }
 
-    // 2. Bowser / Clown Car (rBowserBoss, room 10)
+    // 2. Bowser / Clown Car (rBowserBoss, room 10: floor x=64..736, y=512; ClownCar bottom ~ b->y + 81)
     if (rid == 10) {
         const RuntimeInstance* b = find_boss(OBJ_CLOWN_CAR);
         if (!b) { prev_jump_ = false; return 0u; }
         bool want_skip = (b->sub_state == 0);
-        int face = (b->x >= p.x) ? 1 : -1;
-        float desired_x = (b->x < 400.0f) ? 620.0f : 180.0f;
-        bool align = (b->vulnerable && b->y < 445.0f && engine.active_enemy_bullets() < 3);
-        out_btn = step_combat(engine, 80.0f, 720.0f, 512.0f, desired_x, face,
+        // Move cleanly onto the arena floor after warping in at (16, 432)
+        if (p.x < 70.0f) {
+            prev_jump_ = false;
+            return want_skip ? (BTN_RIGHT | BTN_SKIP) : BTN_RIGHT;
+        }
+        float dx = b->x - p.x;
+        float adx = std::fabs(dx);
+        int face = (dx >= 0.0f) ? 1 : -1;
+        float desired_x = 150.0f;
+        if (b->y <= 395.0f) {
+            // High enough to walk safely underneath to the far side
+            desired_x = (b->x < 400.0f) ? 650.0f : 150.0f;
+        } else {
+            // Bowser is low: hold Kid's current side away from him unless cornered
+            bool cornered_left = (p.x < 140.0f && b->x < 240.0f);
+            bool cornered_right = (p.x > 660.0f && b->x > 560.0f);
+            if (cornered_left) desired_x = 650.0f;
+            else if (cornered_right) desired_x = 150.0f;
+            else desired_x = (p.x <= b->x) ? 96.0f : 700.0f;
+        }
+        bool align = (b->vulnerable && adx > 230.0f && b->y < 430.0f && b->y > 200.0f &&
+                      engine.active_enemy_bullets() < 3);
+        out_btn = step_combat(engine, 74.0f, 720.0f, 512.0f, desired_x, face,
                               b->vulnerable, want_skip, align, b->y, true,
                               0, 0, 0, 0, 0, 0);
+        // Don't jump up into Bowser's Clown Car when walking directly underneath him
+        if (adx < 170.0f && b->y < 410.0f && (out_btn & BTN_JUMP)) {
+            bool ground_fire = false;
+            for (int i = 0; i < GameEngine::MAX_ENEMY_BULLETS; ++i) {
+                const EnemyBullet& eb = engine.enemy_bullets_[i];
+                if (!eb.active) continue;
+                if (eb.y > 460.0f && std::fabs(eb.x - p.x) < 110.0f) {
+                    ground_fire = true;
+                    break;
+                }
+            }
+            if (!ground_fire) out_btn &= ~BTN_JUMP;
+        }
         prev_jump_ = (out_btn & BTN_JUMP) != 0;
         return out_btn;
     }

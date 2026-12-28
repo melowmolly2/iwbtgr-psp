@@ -558,6 +558,40 @@ static int run_headless_bot_test(const std::string& assets_root) {
         replay->shutdown();
     }
 
+    // Bowser timing perturbation stress-test (simulates PSP/Win32 entry-frame differences)
+    static const int bowser_delays[5] = {0, 7, 17, 29, 43};
+    for (int di = 0; di < 5; ++di) {
+        int delay = bowser_delays[di];
+        std::unique_ptr<GameEngine> eng(new GameEngine());
+        if (!eng->init(assets_root, /*skip_title=*/false)) {
+            std::fprintf(stderr, "FAIL: bowser stress engine.init() failed (delay=%d)\n", delay);
+            return 1;
+        }
+        eng->start_bot_boss_rush();
+        eng->set_boss_orbs_for_test(ORB_TYSON);
+        eng->set_bot_enabled(false);
+        eng->change_room(10, true, 16.0f, true, 432.0f, 0.0f, 0.0f, false);
+        for (int w = 0; w < delay; ++w) eng->step(0);
+        eng->set_bot_enabled(true);
+        bool cleared = false;
+        int f_used = 0;
+        for (int f = 1; f <= 4000; ++f) {
+            eng->step(0);
+            f_used = f;
+            if (eng->deaths() > 0) break;
+            if (eng->boss_orbs() & ORB_BOWSER) { cleared = true; break; }
+        }
+        if (!cleared || eng->deaths() > 0) {
+            std::fprintf(stderr, "FAIL: Bowser perturbation delay=%d failed (cleared=%d f=%d deaths=%d p=(%.0f,%.0f))\n",
+                         delay, cleared ? 1 : 0, f_used, eng->deaths(),
+                         eng->player().x, eng->player().y);
+            eng->shutdown();
+            return 1;
+        }
+        std::printf("PASS: Bowser perturbation delay=%2d cleared in %4d frames (deaths=0)\n", delay, f_used);
+        eng->shutdown();
+    }
+
     std::printf("=== ALL BOT & TAS CHECKS PASSED ===\n");
     return 0;
 }

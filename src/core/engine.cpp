@@ -1543,6 +1543,10 @@ void GameEngine::set_bot_enabled(bool on) {
 
 void GameEngine::start_bot_boss_rush() {
     rng_state_ = 0x12345678u;
+    buttons_ = 0;
+    prev_buttons_ = 0;
+    pressed_ = 0;
+    released_ = 0;
     tas_.stop();
     bot_enabled_ = true;
     bot_.reset();
@@ -1553,6 +1557,10 @@ bool GameEngine::start_tas_replay(const std::string& path) {
     if (!tas_.load_file(path)) return false;
     bot_enabled_ = false;
     rng_state_ = 0x12345678u;
+    buttons_ = 0;
+    prev_buttons_ = 0;
+    pressed_ = 0;
+    released_ = 0;
     start_boss_rush();
     tas_.start_replay();
     return true;
