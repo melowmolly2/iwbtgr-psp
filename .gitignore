@@ -7,6 +7,7 @@ dist-psp/
 *.bmp
 *.png
 save.dat
+*.tas
 EBOOT.PBP
 PARAM.SFO
 *.prx

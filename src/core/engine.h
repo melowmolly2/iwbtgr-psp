@@ -6,7 +6,9 @@
 #include <unordered_map>
 #include <vector>
 #include "assets.h"
+#include "bot.h"
 #include "collision.h"
+#include "tas.h"
 #include "types.h"
 
 namespace iwbtgr {
@@ -126,6 +128,7 @@ struct RenderItem {
 };
 
 class GameEngine {
+    friend class BossRushBot;
 public:
     bool init(const std::string& assets_root, bool skip_title = false);
     void shutdown();
@@ -159,6 +162,18 @@ public:
 
     void start_new_game(int difficulty);
     void start_boss_rush();
+    void start_bot_boss_rush();
+    void set_bot_enabled(bool on);
+    bool bot_enabled() const { return bot_enabled_; }
+    bool start_tas_replay(const std::string& path);
+    void start_tas_record();
+    bool save_tas_record(const std::string& path) const;
+    void stop_tas();
+    bool tas_replaying() const { return tas_.is_replaying(); }
+    bool tas_recording() const { return tas_.is_recording(); }
+    uint32_t tas_current_frame() const { return tas_.current_frame(); }
+    uint32_t tas_total_frames() const { return tas_.total_frames(); }
+    bool boss_rush_mode() const { return boss_rush_mode_; }
     void load_from_save();
     void restart_from_save();
     bool change_room(int room_id, bool use_dest_x, float dest_x, bool use_dest_y, float dest_y,
@@ -308,6 +323,11 @@ private:
     int error_trap_timer_ = 0;
 
     SaveData save_;
+    BossRushBot bot_;
+    TasRunner tas_;
+    bool bot_enabled_ = false;
+    std::string tas_replay_path_;
+    bool has_replay_tas_ = false;
     uint32_t rng_state_ = 0x12345678u;
     int total_frames_ = 0;
 };

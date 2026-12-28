@@ -6,8 +6,10 @@ echo [1/2] Compiling IWBTGR PSP Win32 Preview (MinGW g++ C++14)...
 g++ -O2 -std=c++14 -Wall -Wextra -DIWBTGR_PLATFORM_WIN32 ^
     src\main.cpp ^
     src\core\assets.cpp ^
+    src\core\bot.cpp ^
     src\core\collision.cpp ^
     src\core\engine.cpp ^
+    src\core\tas.cpp ^
     src\platform\win32_platform.cpp ^
     -lgdi32 -luser32 -lwinmm ^
     -o iwbtgr_psp_preview.exe

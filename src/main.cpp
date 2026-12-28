@@ -454,14 +454,129 @@ static int run_headless_test(const std::string& assets_root) {
     std::printf("=== ALL MILESTONE 5 & 6 CHECKS PASSED ===\n");
     return 0;
 }
+
+static int run_headless_bot_test(const std::string& assets_root) {
+    std::printf("=== IWBTGR Boss Rush Bot + Deterministic TAS Test ===\n");
+    const char* tas_path = "boss_rush_bot.tas";
+
+    {
+        std::unique_ptr<GameEngine> engine(new GameEngine());
+        if (!engine->init(assets_root, /*skip_title=*/false)) {
+            std::fprintf(stderr, "FAIL: engine.init() failed\n");
+            return 1;
+        }
+        engine->start_bot_boss_rush();
+        engine->start_tas_record();
+
+        uint16_t prev_orbs = 0;
+        int prev_room = engine->current_room_id();
+        int prev_deaths = engine->deaths();
+        int room_deaths = 0;
+        const int MAX_FRAMES = 30000;
+        int cleared_frame = -1;
+        for (int f = 1; f <= MAX_FRAMES; ++f) {
+            engine->step(0);
+            uint16_t orbs = engine->boss_orbs();
+            if (engine->deaths() != prev_deaths) {
+                if (room_deaths < 5) {
+                    std::printf("  [f=%5d] Died in %s at p=(%.0f,%.0f) eb=%d deaths=%d\n",
+                                f, room_name_from_id(engine->current_room_id()),
+                                engine->player().x, engine->player().y,
+                                engine->active_enemy_bullets(), engine->deaths());
+                }
+                ++room_deaths;
+                prev_deaths = engine->deaths();
+                if (room_deaths >= 10) {
+                    std::fprintf(stderr, "FAIL: Too many deaths (%d) in %s\n",
+                                 room_deaths, room_name_from_id(engine->current_room_id()));
+                    break;
+                }
+            }
+            if (orbs != prev_orbs) {
+                std::printf("  [f=%5d] Orb earned! orbs=0x%02x deaths=%d room=%s\n",
+                            f, unsigned(orbs), engine->deaths(),
+                            room_name_from_id(engine->current_room_id()));
+                prev_orbs = orbs;
+                room_deaths = 0;
+            }
+            if (engine->current_room_id() != prev_room) {
+                std::printf("  [f=%5d] Room -> %s (orbs=0x%02x deaths=%d)\n",
+                            f, room_name_from_id(engine->current_room_id()),
+                            unsigned(orbs), engine->deaths());
+                prev_room = engine->current_room_id();
+            }
+            if ((orbs & 0xFFu) == 0xFFu && engine->current_room_id() == 20) {
+                cleared_frame = f;
+                break;
+            }
+        }
+        if (cleared_frame < 0) {
+            std::fprintf(stderr, "FAIL: Bot did not clear all 8 bosses within %d frames (orbs=0x%02x room=%s p=(%.0f,%.0f) deaths=%d)\n",
+                         MAX_FRAMES, unsigned(engine->boss_orbs()),
+                         room_name_from_id(engine->current_room_id()),
+                         engine->player().x, engine->player().y, engine->deaths());
+            engine->save_tas_record(tas_path);
+            engine->shutdown();
+            return 1;
+        }
+        if (!engine->save_tas_record(tas_path)) {
+            std::fprintf(stderr, "FAIL: could not save %s\n", tas_path);
+            engine->shutdown();
+            return 1;
+        }
+        std::printf("PASS: Bot cleared ALL 8 bosses in %d frames (%.1fs @ 50 FPS, deaths=%d), saved %s\n",
+                    cleared_frame, float(cleared_frame) / 50.0f, engine->deaths(), tas_path);
+        engine->shutdown();
+    }
+
+    // Deterministic TAS replay verification on a fresh engine instance
+    {
+        std::unique_ptr<GameEngine> replay(new GameEngine());
+        if (!replay->init(assets_root, /*skip_title=*/false)) {
+            std::fprintf(stderr, "FAIL: replay engine.init() failed\n");
+            return 1;
+        }
+        if (!replay->start_tas_replay(tas_path)) {
+            std::fprintf(stderr, "FAIL: start_tas_replay(%s) failed\n", tas_path);
+            replay->shutdown();
+            return 1;
+        }
+        uint32_t total = replay->tas_total_frames();
+        for (uint32_t f = 0; f < total; ++f) {
+            replay->step(0);
+        }
+        if ((replay->boss_orbs() & 0xFFu) != 0xFFu || replay->current_room_id() != 20) {
+            std::fprintf(stderr, "FAIL: TAS replay desynced (orbs=0x%02x room=%s deaths=%d frames=%u)\n",
+                         unsigned(replay->boss_orbs()),
+                         room_name_from_id(replay->current_room_id()),
+                         replay->deaths(), unsigned(total));
+            replay->shutdown();
+            return 1;
+        }
+        std::printf("PASS: Deterministic TAS replay cleared ALL 8 bosses in %u frames (deaths=%d)\n",
+                    unsigned(total), replay->deaths());
+        replay->shutdown();
+    }
+
+    std::printf("=== ALL BOT & TAS CHECKS PASSED ===\n");
+    return 0;
+}
 #endif
 
 int main(int argc, char** argv) {
     bool headless = false;
+    bool headless_bot = false;
+    bool bot_boss_rush = false;
+    std::string tas_replay_file;
+    std::string tas_record_file;
     std::string assets_root = "assets";
     bool explicit_assets = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--headless-test") == 0) headless = true;
+        else if (std::strcmp(argv[i], "--headless-bot-test") == 0) headless_bot = true;
+        else if (std::strcmp(argv[i], "--bot-boss-rush") == 0) bot_boss_rush = true;
+        else if (std::strcmp(argv[i], "--tas") == 0 && i + 1 < argc) tas_replay_file = argv[++i];
+        else if (std::strcmp(argv[i], "--record-tas") == 0 && i + 1 < argc) tas_record_file = argv[++i];
         else if (std::strcmp(argv[i], "--assets") == 0 && i + 1 < argc) {
             assets_root = argv[++i];
             explicit_assets = true;
@@ -496,8 +611,14 @@ int main(int argc, char** argv) {
         plat_shutdown();
         return rc;
     }
+    if (headless_bot) {
+        int rc = run_headless_bot_test(assets_root);
+        plat_shutdown();
+        return rc;
+    }
 #else
     (void)headless;
+    (void)headless_bot;
 #endif
 
     std::unique_ptr<GameEngine> engine(new GameEngine());
@@ -511,6 +632,17 @@ int main(int argc, char** argv) {
 #endif
         plat_shutdown();
         return 1;
+    }
+
+    if (!tas_replay_file.empty()) {
+        if (!engine->start_tas_replay(tas_replay_file)) {
+            std::fprintf(stderr, "Failed to load TAS file '%s'\n", tas_replay_file.c_str());
+        }
+    } else if (bot_boss_rush) {
+        engine->start_bot_boss_rush();
+    }
+    if (!tas_record_file.empty()) {
+        engine->start_tas_record();
     }
 
     const uint64_t frame_us = 1000000ull / uint64_t(TARGET_FPS); // 20,000 us = 50 FPS
@@ -530,6 +662,9 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (!tas_record_file.empty()) {
+        engine->save_tas_record(tas_record_file);
+    }
     engine->shutdown();
     plat_shutdown();
     return 0;

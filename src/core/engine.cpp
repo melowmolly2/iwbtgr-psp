@@ -81,6 +81,7 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
 
     std::string data_root = "data";
     save_path_ = SAVE_FILENAME;
+    tas_replay_path_ = "replay.tas";
     if (assets_root_.size() > 6 &&
         assets_root_.compare(assets_root_.size() - 6, 6, "assets") == 0 &&
         (assets_root_[assets_root_.size() - 7] == '/' ||
@@ -88,6 +89,15 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
         std::string base = assets_root_.substr(0, assets_root_.size() - 6);
         data_root = base + "data";
         save_path_ = base + SAVE_FILENAME;
+        tas_replay_path_ = base + "replay.tas";
+    }
+    has_replay_tas_ = false;
+    {
+        FILE* tf = std::fopen(tas_replay_path_.c_str(), "rb");
+        if (tf) {
+            std::fclose(tf);
+            has_replay_tas_ = true;
+        }
     }
     plat_audio_init(data_root);
 
@@ -96,6 +106,9 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     boss_orbs_ = 0;
     boss_rush_mode_ = false;
     session_has_save_ = false;
+    bot_enabled_ = false;
+    bot_.reset();
+    tas_.stop();
 
     if (!load_room_by_id(0)) {
         std::fprintf(stderr, "Engine init failed: rGuy1\n");
@@ -478,6 +491,10 @@ void GameEngine::reset_room_instances() {
             if (boss_orbs_ & ORB_DRAGON) {
                 inst.exists = false;
             } else {
+                if (boss_rush_mode_) {
+                    inst.x = 24540.0f;
+                    inst.xstart = 24540.0f;
+                }
                 inst.xscale = 3.0f;
                 inst.yscale = 3.0f;
                 inst.hp = 28;
@@ -539,12 +556,12 @@ void GameEngine::reset_room_instances() {
             switch (inst.param_i) {
                 case 1: req_orb = ORB_TYSON;     active_frame = 1; dest_room = 0;  dx = 3216.0f;  dy = 304.0f;  break;
                 case 2: req_orb = ORB_BOWSER;    active_frame = 2; dest_room = 10; dx = 16.0f;    dy = 432.0f;  break;
-                case 3: req_orb = ORB_KRAIDGIEF; active_frame = 7; dest_room = 11; dx = 96.0f;    dy = 288.0f;  break;
+                case 3: req_orb = ORB_KRAIDGIEF; active_frame = 7; dest_room = 11; dx = 48.0f;    dy = 640.0f;  break;
                 case 4: req_orb = ORB_DRACULA;   active_frame = 3; dest_room = 12; dx = 752.0f;   dy = 432.0f;  break;
-                case 5: req_orb = ORB_BIRDO;     active_frame = 6; dest_room = 4;  dx = 3024.0f;  dy = 464.0f;  break;
-                case 6: req_orb = ORB_MOTHER;    active_frame = 5; dest_room = 5;  dx = 1568.0f;  dy = 1520.0f; break;
+                case 5: req_orb = ORB_BIRDO;     active_frame = 6; dest_room = 13; dx = 128.0f;   dy = 520.0f;  break;
+                case 6: req_orb = ORB_MOTHER;    active_frame = 5; dest_room = 5;  dx = 632.0f;   dy = 1520.0f; break;
                 case 7: req_orb = ORB_GUY;       active_frame = 8; dest_room = 18; dx = 16.0f;    dy = 432.0f;  break;
-                case 9: req_orb = ORB_DRAGON;    active_frame = 4; dest_room = 9;  dx = 23392.0f; dy = 448.0f;  break;
+                case 9: req_orb = ORB_DRAGON;    active_frame = 4; dest_room = 9;  dx = 24160.0f; dy = 480.0f;  break;
                 default: break;
             }
             if (req_orb != 0 && !(boss_orbs_ & req_orb)) {
@@ -658,7 +675,7 @@ void GameEngine::reset_room_instances() {
         kg.depth = 950;
         kg.flags = FLAG_VISIBLE | FLAG_KILLER;
         kg.x = 224.0f;
-        kg.y = 1080.0f;
+        kg.y = 896.0f;
         kg.xstart = kg.x;
         kg.ystart = kg.y;
         kg.xprevious = kg.x;
@@ -1478,8 +1495,24 @@ void GameEngine::execute_trigger_action(RuntimeInstance& trig, const TriggerActi
 }
 
 void GameEngine::step(uint32_t buttons) {
+    const uint32_t ui_mask = BTN_PAUSE | BTN_TOGGLE_ASPECT | BTN_DEBUG;
+    uint32_t effective_buttons = buttons;
+
+    if (state_ == STATE_PLAYING) {
+        if (tas_.is_replaying()) {
+            uint32_t rep = tas_.next_replay_buttons() & ~ui_mask;
+            effective_buttons = rep | (buttons & ui_mask);
+        } else if (bot_enabled_) {
+            uint32_t bot_btn = bot_.compute_buttons(*this) & ~ui_mask;
+            effective_buttons = bot_btn | (buttons & ui_mask);
+        }
+        if (tas_.is_recording()) {
+            tas_.record_buttons(effective_buttons & ~ui_mask);
+        }
+    }
+
     prev_buttons_ = buttons_;
-    buttons_ = buttons;
+    buttons_ = effective_buttons;
     pressed_ = buttons_ & ~prev_buttons_;
     released_ = ~buttons_ & prev_buttons_;
 
@@ -1500,6 +1533,43 @@ void GameEngine::step(uint32_t buttons) {
     }
 }
 
+void GameEngine::set_bot_enabled(bool on) {
+    bot_enabled_ = on;
+    if (on) {
+        bot_.reset();
+        tas_.stop();
+    }
+}
+
+void GameEngine::start_bot_boss_rush() {
+    rng_state_ = 0x12345678u;
+    tas_.stop();
+    bot_enabled_ = true;
+    bot_.reset();
+    start_boss_rush();
+}
+
+bool GameEngine::start_tas_replay(const std::string& path) {
+    if (!tas_.load_file(path)) return false;
+    bot_enabled_ = false;
+    rng_state_ = 0x12345678u;
+    start_boss_rush();
+    tas_.start_replay();
+    return true;
+}
+
+void GameEngine::start_tas_record() {
+    tas_.start_record();
+}
+
+bool GameEngine::save_tas_record(const std::string& path) const {
+    return tas_.save_file(path);
+}
+
+void GameEngine::stop_tas() {
+    tas_.stop();
+}
+
 void GameEngine::start_boss_rush() {
     diff_ = 0;
     deaths_ = 0;
@@ -1507,6 +1577,7 @@ void GameEngine::start_boss_rush() {
     boss_rush_mode_ = true;
     boss_orbs_ = 0;
     session_has_save_ = false;
+    bot_.reset();
     state_ = STATE_PLAYING;
     if (current_room_id_ != 19) {
         load_room_by_id(19);
@@ -1514,33 +1585,39 @@ void GameEngine::start_boss_rush() {
     reset_room_instances();
     spawn_player(spawn_x_, spawn_y_);
     update_camera();
-    banner_text_ = "BOSS RUSH MODE";
+    banner_text_ = bot_enabled_ ? "BOT: BOSS RUSH MODE" : "BOSS RUSH MODE";
     banner_timer_ = 90;
 }
 
 void GameEngine::step_title() {
-    int items = save_.valid ? 6 : 5;
+    int items = 6 + (save_.valid ? 1 : 0) + (has_replay_tas_ ? 1 : 0);
     if (pressed_ & BTN_UP) title_cursor_ = (title_cursor_ + items - 1) % items;
     if (pressed_ & BTN_DOWN) title_cursor_ = (title_cursor_ + 1) % items;
 
     if (pressed_ & (BTN_JUMP | BTN_PAUSE)) {
         int idx = title_cursor_;
         if (save_.valid) {
-            if (idx == 0) { load_from_save(); return; }
+            if (idx == 0) { bot_enabled_ = false; tas_.stop(); load_from_save(); return; }
             --idx;
         }
-        if (idx == 0) start_new_game(0);
-        else if (idx == 1) start_new_game(1);
-        else if (idx == 2) start_new_game(2);
-        else if (idx == 3) start_boss_rush();
-        else if (idx == 4) {
+        if (idx == 0) { bot_enabled_ = false; tas_.stop(); start_new_game(0); return; }
+        if (idx == 1) { bot_enabled_ = false; tas_.stop(); start_new_game(1); return; }
+        if (idx == 2) { bot_enabled_ = false; tas_.stop(); start_new_game(2); return; }
+        if (idx == 3) { bot_enabled_ = false; tas_.stop(); start_boss_rush(); return; }
+        if (idx == 4) { start_bot_boss_rush(); return; }
+        idx -= 5;
+        if (has_replay_tas_) {
+            if (idx == 0) { start_tas_replay(tas_replay_path_); return; }
+            --idx;
+        }
+        if (idx == 0) {
             display_mode_ = (display_mode_ == DISPLAY_LETTERBOX) ? DISPLAY_STRETCH : DISPLAY_LETTERBOX;
         }
     }
 }
 
 void GameEngine::step_paused() {
-    const int items = 5;
+    const int items = 6;
     if (pressed_ & BTN_UP) pause_cursor_ = (pause_cursor_ + items - 1) % items;
     if (pressed_ & BTN_DOWN) pause_cursor_ = (pause_cursor_ + 1) % items;
     if (pressed_ & BTN_PAUSE) {
@@ -1553,10 +1630,17 @@ void GameEngine::step_paused() {
             restart_from_save();
             state_ = STATE_PLAYING;
         } else if (pause_cursor_ == 2) {
+            bot_enabled_ = false;
+            tas_.stop();
             start_boss_rush();
         } else if (pause_cursor_ == 3) {
-            display_mode_ = (display_mode_ == DISPLAY_LETTERBOX) ? DISPLAY_STRETCH : DISPLAY_LETTERBOX;
+            set_bot_enabled(!bot_enabled_);
+            state_ = STATE_PLAYING;
         } else if (pause_cursor_ == 4) {
+            display_mode_ = (display_mode_ == DISPLAY_LETTERBOX) ? DISPLAY_STRETCH : DISPLAY_LETTERBOX;
+        } else if (pause_cursor_ == 5) {
+            bot_enabled_ = false;
+            tas_.stop();
             state_ = STATE_TITLE;
             title_cursor_ = 0;
         }
@@ -2554,11 +2638,11 @@ void GameEngine::step_instances() {
         // Boss #5: Kraidgief (rKraidgiefBoss)
         if (inst.obj_type == OBJ_KRAIDGIEF) {
             if (inst.sub_state == 0) {
-                // Non-lethal during rising intro from pit to arena floor (y=800)
+                // Non-lethal during rising intro from pit (y=896) to arena height (y=384)
                 inst.flags &= ~FLAG_KILLER;
-                inst.y -= 3.5f;
-                if (inst.y <= 800.0f) {
-                    inst.y = 800.0f;
+                inst.y -= 6.0f;
+                if (inst.y <= 384.0f || (pressed_ & BTN_SKIP)) {
+                    inst.y = 384.0f;
                     inst.sub_state = 1;
                     inst.vulnerable = true;
                     inst.flags |= FLAG_KILLER;
@@ -2568,14 +2652,19 @@ void GameEngine::step_instances() {
             } else if (inst.sub_state == 1 && !player_.alive) {
                 inst.hspeed = 0.0f;
             } else if (inst.sub_state == 1 && player_.alive) {
-                if (inst.x < 220.0f) { inst.x = 220.0f; inst.hspeed = 2.0f; inst.xscale = 5.5f; }
-                if (inst.x > 1280.0f) { inst.x = 1280.0f; inst.hspeed = -2.0f; inst.xscale = -5.5f; }
+                // Keep xscale=+5.5f so the 830px hitbox stays inside the spike pit [96..1472]
+                // and clear of Kid's safe left ledge (x=0..96)
+                inst.xscale = 5.5f;
+                if (inst.x < 180.0f) { inst.x = 180.0f; inst.hspeed = 2.0f; }
+                if (inst.x > 580.0f) { inst.x = 580.0f; inst.hspeed = -2.0f; }
 
                 if (++inst.timer % 85 == 0) {
                     int dsid = (spr_kraidgief_debris_ >= 0) ? spr_kraidgief_debris_ : spr_cherry_;
-                    float dir = (inst.xscale >= 0.0f) ? 1.0f : -1.0f;
-                    spawn_boss_eb(inst.x + dir * 48.0f, inst.y - 120.0f, dir * 5.0f, 0.0f, dsid);
-                    spawn_boss_eb(inst.x + dir * 48.0f, inst.y - 120.0f, dir * 4.2f, -2.0f, dsid);
+                    float ox = inst.x + 140.0f;
+                    float oy = inst.y + 270.0f;
+                    float dir = (player_.x >= ox) ? 1.0f : -1.0f;
+                    spawn_boss_eb(ox, oy, dir * 5.0f, 0.0f, dsid);
+                    spawn_boss_eb(ox, oy, dir * 4.2f, -1.6f, dsid);
                 }
             }
         }
@@ -2587,14 +2676,19 @@ void GameEngine::step_instances() {
                     inst.sub_state = 1;
                     inst.vulnerable = true;
                     inst.timer = 0;
+                    // Match GuyFirst.gml: after intro, jump down from right pillar (724,447) to floor (y=576)
+                    inst.x = 650.0f;
+                    inst.y = 576.0f;
                     inst.hspeed = -4.0f;
+                    inst.xscale = -1.0f;
                     if (spr_guy_walk_ >= 0) inst.sprite_id = spr_guy_walk_;
                 }
             } else if (inst.sub_state == 1 && !player_.alive) {
                 inst.hspeed = 0.0f;
             } else if (inst.sub_state == 1 && player_.alive) {
-                if (inst.x < 96.0f) { inst.x = 96.0f; inst.hspeed = 4.0f; inst.xscale = 1.0f; }
-                if (inst.x > 708.0f) { inst.x = 708.0f; inst.hspeed = -4.0f; inst.xscale = -1.0f; }
+                // sprGuyWalk is 100px wide (origin_x=50); match GuyFirst.gml bbox_left<=91 / bbox_right>=708
+                if (inst.x < 146.0f) { inst.x = 146.0f; inst.hspeed = 4.0f; inst.xscale = 1.0f; }
+                if (inst.x > 654.0f) { inst.x = 654.0f; inst.hspeed = -4.0f; inst.xscale = -1.0f; }
                 if (++inst.timer % 70 == 0) {
                     int gsid = (spr_guy_shot_ >= 0) ? spr_guy_shot_ : spr_cherry_;
                     float base = std::atan2(player_.y - (inst.y - 32.0f), player_.x - inst.x);
@@ -2663,8 +2757,10 @@ void GameEngine::step_instances() {
                 inst.hspeed = 0.0f;
             } else if (inst.sub_state == 2 && player_.alive) {
                 inst.y = 110.0f + std::sin(float(inst.timer) * 0.05f) * 28.0f;
-                if (inst.x < 23200.0f) { inst.x = 23200.0f; inst.hspeed = 2.5f; inst.xscale = 3.0f; }
-                if (inst.x > 26100.0f) { inst.x = 26100.0f; inst.hspeed = -2.5f; inst.xscale = -3.0f; }
+                float min_x = boss_rush_mode_ ? 24480.0f : 23200.0f;
+                float max_x = boss_rush_mode_ ? 24680.0f : 26100.0f;
+                if (inst.x < min_x) { inst.x = min_x; inst.hspeed = 2.5f; inst.xscale = 3.0f; }
+                if (inst.x > max_x) { inst.x = max_x; inst.hspeed = -2.5f; inst.xscale = -3.0f; }
                 if (++inst.timer % 60 == 30) {
                     int dsid = (spr_dragon_fire_ >= 0) ? spr_dragon_fire_ : ((spr_fireball_ >= 0) ? spr_fireball_ : spr_cherry_);
                     float ox = inst.x + ((inst.xscale >= 0.0f) ? 60.0f : -60.0f);
@@ -3302,8 +3398,8 @@ void GameEngine::render() {
     // 4. Game Over overlay (visible after 20 frames, matching gameOver.gml)
     if (game_over_active_ && game_over_timer_ >= 20 && spr_game_over_ >= 0) {
         draw_sprite_at(spr_game_over_, 0, cam_x_ + 400.0f, cam_y_ + 304.0f, 1.0f, 1.0f);
-        plat_draw_rect_screen(122, 236, 236, 16, make_rgba(0, 0, 0, 200));
-        plat_draw_text_screen(130, 240, "PRESS TRIANGLE / L TO RETRY", make_rgba(255, 220, 220), 1);
+        plat_draw_rect_screen(122, 224, 236, 16, make_rgba(0, 0, 0, 200));
+        plat_draw_text_screen(130, 228, "PRESS TRIANGLE / L TO RETRY", make_rgba(255, 220, 220), 1);
     }
 
     // 5. Screen-space crisp HUD / banners
@@ -3364,20 +3460,26 @@ void GameEngine::render() {
             plat_draw_rect_screen(2, 2, 476, 12, make_rgba(0, 0, 0, 180));
             plat_draw_text_screen(6, 4, hud, make_rgba(255, 255, 255), 1);
         }
+        if (bot_enabled_ || tas_.is_replaying()) {
+            const char* badge = tas_.is_replaying() ? "TAS" : "BOT";
+            uint32_t bcol = tas_.is_replaying() ? make_rgba(255, 230, 100) : make_rgba(110, 230, 255);
+            plat_draw_rect_screen(436, 16, 40, 12, make_rgba(0, 0, 0, 195));
+            plat_draw_text_screen(444, 18, badge, bcol, 1);
+        }
     } else if (state_ == STATE_TITLE) {
         plat_draw_rect_screen(0, 0, PSP_W, PSP_H, make_rgba(8, 10, 20, 220));
         plat_draw_text_screen(88, 28, "I WANNA BE THE GUY", make_rgba(255, 80, 80), 2);
         plat_draw_text_screen(128, 52, "REMASTERED 1.5.3 - PSP PORT", make_rgba(220, 220, 240), 1);
         plat_draw_text_screen(100, 66, "ALL 22 ROOMS + 8 BOSSES + BOSS RUSH", make_rgba(150, 200, 255), 1);
 
-        int y = 88;
+        int y = 82;
         int idx = 0;
         auto item = [&](const char* label) {
             bool sel = (idx == title_cursor_);
             uint32_t col = sel ? make_rgba(255, 255, 100) : make_rgba(200, 200, 210);
-            if (sel) plat_draw_text_screen(130, y, ">", col, 1);
-            plat_draw_text_screen(146, y, label, col, 1);
-            y += 17;
+            if (sel) plat_draw_text_screen(126, y, ">", col, 1);
+            plat_draw_text_screen(142, y, label, col, 1);
+            y += 15;
             ++idx;
         };
         if (save_.valid) item("CONTINUE SAVE");
@@ -3385,6 +3487,8 @@ void GameEngine::render() {
         item("NEW GAME - HARD");
         item("NEW GAME - VERY HARD");
         item("BOSS RUSH (8 BOSSES)");
+        item("BOT: BOSS RUSH (8 BOSSES)");
+        if (has_replay_tas_) item("PLAY REPLAY.TAS");
         item((display_mode_ == DISPLAY_LETTERBOX) ? "ASPECT: LETTERBOX (358x272)" : "ASPECT: STRETCH (480x272)");
 
         plat_draw_text_screen(64, 222, "X/Z:JUMP  []/X:SHOOT  TRI/L:RETRY  START:PAUSE", make_rgba(160, 170, 190), 1);
@@ -3395,24 +3499,25 @@ void GameEngine::render() {
         int mx = std::max(8, (PSP_W - int(std::strlen(mem)) * 8) / 2);
         plat_draw_text_screen(mx, 254, mem, make_rgba(110, 180, 130), 1);
     } else if (state_ == STATE_PAUSED) {
-        plat_draw_rect_screen(128, 48, 224, 176, make_rgba(0, 0, 0, 225));
-        plat_draw_text_screen(216, 60, "PAUSED", make_rgba(255, 255, 255), 1);
-        const char* opts[5] = {
+        plat_draw_rect_screen(124, 42, 232, 188, make_rgba(0, 0, 0, 225));
+        plat_draw_text_screen(216, 52, "PAUSED", make_rgba(255, 255, 255), 1);
+        const char* opts[6] = {
             "RESUME",
             "RETRY SAVE",
             "BOSS RUSH",
+            bot_enabled_ ? "BOT AUTO-PLAY: ON" : "BOT AUTO-PLAY: OFF",
             (display_mode_ == DISPLAY_LETTERBOX) ? "ASPECT: LETTERBOX" : "ASPECT: STRETCH",
             "TITLE MENU"
         };
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 6; ++i) {
             bool sel = (i == pause_cursor_);
             uint32_t col = sel ? make_rgba(255, 255, 100) : make_rgba(200, 200, 200);
-            if (sel) plat_draw_text_screen(148, 86 + i * 18, ">", col, 1);
-            plat_draw_text_screen(162, 86 + i * 18, opts[i], col, 1);
+            if (sel) plat_draw_text_screen(142, 74 + i * 18, ">", col, 1);
+            plat_draw_text_screen(156, 74 + i * 18, opts[i], col, 1);
         }
         char dline[48];
         std::snprintf(dline, sizeof(dline), "DEATHS: %d  DIFF: %d", deaths_, diff_);
-        plat_draw_text_screen(164, 192, dline, make_rgba(180, 180, 200), 1);
+        plat_draw_text_screen(164, 200, dline, make_rgba(180, 180, 200), 1);
     }
 
     plat_end_frame();
