@@ -21,7 +21,10 @@ enum WaypointKind {
     WP_BOSS_BOT = 3,
     WP_WAIT_MOON = 4,
     WP_RIDE_LONK = 5,
-    WP_SHOOT_BEAM = 6
+    WP_SHOOT_BEAM = 6,
+    WP_RYU_BTN_OFF = 7,
+    WP_RYU_TRIGGER = 8,
+    WP_RYU_BTN_ON = 9
 };
 
 struct SolverWaypoint {
@@ -86,6 +89,18 @@ static bool in_box(const GameEngine& eng, const SolverWaypoint& wp) {
     if (wp.kind == WP_BOARD_CRUSHER) {
         const RuntimeInstance* st = eng.find_instance_by_hex(0x00276968u);
         if (!st || !st->exists || st->y < 855.0f || st->vspeed > 0.0f) return false;
+    }
+    if (wp.kind == WP_RYU_BTN_OFF) {
+        const RuntimeInstance* b = eng.find_instance_by_hex(0x000329D5u);
+        if (!b || b->sub_state != 1) return false;
+    }
+    if (wp.kind == WP_RYU_TRIGGER) {
+        const RuntimeInstance* r = eng.find_instance_by_hex(0x000369CCu);
+        if (!r || r->sub_state < 1 || !p.djump) return false;
+    }
+    if (wp.kind == WP_RYU_BTN_ON) {
+        const RuntimeInstance* b = eng.find_instance_by_hex(0x000329D5u);
+        if (!b || b->sub_state != 0) return false;
     }
     if (wp.kind == WP_WAIT_MOON) {
         // Wall block at (4768, 1504) must be smashed by MoonBigFall phase 2
@@ -155,7 +170,8 @@ static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWay
                 int goal_len = step_len;
 
                 for (int fi = 0; fi < step_len; ++fi) {
-                    uint32_t btn = act.f[fi] | ((wp.kind == WP_SHOOT_BEAM && (fi == 0 || fi == 3)) ? uint32_t(BTN_SHOOT) : 0u);
+                    bool shoot = (wp.kind == WP_SHOOT_BEAM || wp.kind == WP_RYU_BTN_OFF || wp.kind == WP_RYU_BTN_ON) && (fi == 0 || fi == 3);
+                    uint32_t btn = act.f[fi] | (shoot ? uint32_t(BTN_SHOOT) : 0u);
                     eng.step(btn);
                     if (!eng.player().alive || eng.game_over_active()) {
                         dead = true;
@@ -198,7 +214,8 @@ static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWay
                 if (hit_goal) {
                     std::vector<uint32_t> sol = parent.inputs;
                     for (int fi = 0; fi < goal_len; ++fi) {
-                        sol.push_back(act.f[fi] | ((wp.kind == WP_SHOOT_BEAM && (fi == 0 || fi == 3)) ? uint32_t(BTN_SHOOT) : 0u));
+                        bool shoot = (wp.kind == WP_SHOOT_BEAM || wp.kind == WP_RYU_BTN_OFF || wp.kind == WP_RYU_BTN_ON) && (fi == 0 || fi == 3);
+                        sol.push_back(act.f[fi] | (shoot ? uint32_t(BTN_SHOOT) : 0u));
                     }
                     BeamNode win;
                     win.snap = eng.capture_snapshot();
@@ -224,7 +241,8 @@ static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWay
                         dst.snap = eng.capture_snapshot();
                         dst.inputs = parent.inputs;
                         for (int fi = 0; fi < step_len; ++fi) {
-                            dst.inputs.push_back(act.f[fi] | ((wp.kind == WP_SHOOT_BEAM && (fi == 0 || fi == 3)) ? uint32_t(BTN_SHOOT) : 0u));
+                            bool shoot = (wp.kind == WP_SHOOT_BEAM || wp.kind == WP_RYU_BTN_OFF || wp.kind == WP_RYU_BTN_ON) && (fi == 0 || fi == 3);
+                            dst.inputs.push_back(act.f[fi] | (shoot ? uint32_t(BTN_SHOOT) : 0u));
                         }
                         dst.score = score;
                     }
@@ -235,7 +253,8 @@ static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWay
                 cand.snap = eng.capture_snapshot();
                 cand.inputs = parent.inputs;
                 for (int fi = 0; fi < step_len; ++fi) {
-                    cand.inputs.push_back(act.f[fi] | ((wp.kind == WP_SHOOT_BEAM && (fi == 0 || fi == 3)) ? uint32_t(BTN_SHOOT) : 0u));
+                    bool shoot = (wp.kind == WP_SHOOT_BEAM || wp.kind == WP_RYU_BTN_OFF || wp.kind == WP_RYU_BTN_ON) && (fi == 0 || fi == 3);
+                    cand.inputs.push_back(act.f[fi] | (shoot ? uint32_t(BTN_SHOOT) : 0u));
                 }
                 cand.score = score;
                 cand.parent_bucket_hits = 0;
@@ -415,8 +434,58 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"rGrave S(3,0) Moon",     4, 2990,  280, 3080,  440, 3020,  360, 2380,  -20, 3140,  520, 120, 24, 6, WP_SHOOT_BEAM,    0},
         // 15k. rGraveyard S(3,0) -> rMechaBirdoBoss (room 13) via warp (2400,1216)
         {"Enter rMechaBirdo",     13,    0,    0,  800,  608, 3060, 1220, 2400,   10, 3160, 1240, 140, 24, 6, WP_BEAM,          0},
-        // 16. Mecha Birdo Boss fight (handed off to BossRushBot)
+        // 16. Mecha Birdo Boss fight (handed off to BossRushBot -> warps to rFactoryOutskirts room 6 at 32,976)
         {"Mecha Birdo Defeated",  13,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_BOSS_BOT,      ORB_BIRDO},
+        // 17a. rFactoryOutskirts S(0,1): clear StaticEgg & block (160,992) to mid platforms (x=320..420)
+        {"Factory S(0,1) Mid",     6,  300,  860,  460,  990,  380,  975,   10,  700,  500, 1180,  60, 24, 6, WP_BEAM,          0},
+        // 17b. rFactoryOutskirts S(0,1) -> S(1,1): double-jump across gap past block (512,992) onto (736,960)
+        {"Factory S(0,1)->S(1,1)", 6,  805,  860,  940,  960,  860,  920,  260,  700,  960, 1010,  60, 20, 6, WP_BEAM,          0},
+        // 17c. rFactoryOutskirts S(1,1): cross wide corridor to x=1260..1310 (just before 1312 spike gate)
+        {"Factory S(1,1) PreGate", 6, 1255,  935, 1308, 1030, 1285,  990,  780,  860, 1320, 1180,  60, 16, 6, WP_BEAM,          0},
+        // 17d. rFactoryOutskirts S(1,1): thread spike gate x=1312..1416 and clear spikeUp (1416,992)
+        {"Factory S(1,1) OverGate",6, 1445,  935, 1475, 1010, 1455,  965, 1240,  900, 1490, 1120,  60, 20, 6, WP_BEAM,          0},
+        // 17e. rFactoryOutskirts S(1,1) -> S(2,1): drop under block (1504,992) along floor (1248,1120)
+        {"Factory S(1,1)->S(2,1)", 6, 1610, 1010, 1740, 1120, 1660, 1070, 1360,  920, 1760, 1140,  60, 16, 6, WP_BEAM,          0},
+        // 17e. rFactoryOutskirts S(2,1): step up onto block (1760,992) (y=983)
+        {"Factory S(2,1) Step1",   6, 1780,  945, 1875,  990, 1835,  978, 1580,  910, 1890, 1130,  60, 16, 6, WP_BEAM,          0},
+        // 17f. rFactoryOutskirts S(2,1): drop under block (1888,1024) + spikeDowns to x=1965..2012
+        {"Factory S(2,1) Under",   6, 1965, 1085, 2012, 1148, 1995, 1120, 1770,  930, 2040, 1160,  60, 16, 6, WP_BEAM,          0},
+        // 17g1. rFactoryOutskirts S(2,1): climb right shaft x=1984..2075 up to y=900..940
+        {"Factory S(2,1) ClimbL",  6, 2015,  880, 2080,  940, 2048,  910, 1940,  840, 2110, 1160,  60, 16, 6, WP_SHOOT_BEAM,    0},
+        // 17g2. rFactoryOutskirts S(2,1): land on block (1952,896) (y=887) to refresh double-jump
+        {"Factory S(2,1) LedgeL",  6, 1984,  875, 2045,  890, 2010,  887, 1970,  820, 2110,  960,  30, 12, 6, WP_BEAM,          0},
+        // 17g3. rFactoryOutskirts S(2,1): double-jump up x=1984..2016 to (1984..2045, 730..766)
+        {"Factory S(2,1) OverTop", 6, 1984,  730, 2045,  766, 2010,  750, 1970,  725, 2060,  900,  40, 16, 6, WP_SHOOT_BEAM,    0},
+        // 17g3. rFactoryOutskirts S(2,1): run right above block (2016,768) to (2176..2235, 736..780)
+        {"Factory S(2,1) TopR",    6, 2178,  730, 2238,  810, 2208,  760, 1970,  725, 2245,  900,  60, 20, 6, WP_SHOOT_BEAM,    0},
+        // 17g4. rFactoryOutskirts S(2,1): drop down x=2144..2238 cleanly into lower corridor y=1058..1085
+        {"Factory S(2,1) DropGap", 6, 2190, 1058, 2245, 1085, 2210, 1072, 2110,  730, 2260, 1100,  60, 20, 6, WP_BEAM,          0},
+        // 17h. rFactoryOutskirts S(2,1) -> S(3,1): run right along floor y=1056..1086 into S(3,1)
+        {"Factory S(2,1)->S(3,1)", 6, 2405, 1040, 2560, 1086, 2460, 1066, 2135, 1020, 2600, 1100,  60, 16, 6, WP_BEAM,          0},
+        // 17i. rFactoryOutskirts S(3,1): RyuButton / Ryu / FactoryCeiling puzzle (skip entering RyuWind before turning it off!)
+        {"Factory S(3,1) Climb1",  6, 2550,  910, 2685,  955, 2665,  945, 2390,  900, 2720, 1095,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) MidL",    6, 2435,  910, 2480,  955, 2450,  945, 2400,  900, 2700,  965,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) Up2",     6, 2435,  850, 2550,  892, 2480,  878, 2400,  835, 2680,  965,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) GapR",    6, 2600,  845, 2685,  892, 2648,  878, 2420,  820, 2700,  900,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) Up3",     6, 2600,  755, 2685,  825, 2648,  800, 2590,  735, 2700,  900,  60, 20, 6, WP_BEAM,          0},
+        {"Factory S(3,1) RyuOff",  6, 2410,  725, 2495,  825, 2450,  760, 2400,  720, 2700,  835,  60, 20, 6, WP_RYU_BTN_OFF,   0},
+        {"Factory S(3,1) DropOff",   6, 2580,  845, 2685,  892, 2648,  878, 2400,  720, 2700,  900,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) DropL1",    6, 2435,  910, 2480,  955, 2450,  945, 2400,  835, 2700,  965,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) DropFloor", 6, 2610, 1040, 2685, 1086, 2660, 1070, 2400,  900, 2710, 1095,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) RyuTrig2",  6, 2730, 1000, 2790, 1066, 2750, 1045, 2550, 1000, 2900, 1095,  60, 16, 6, WP_RYU_TRIGGER,   0},
+        {"Factory S(3,1) RetFloor",  6, 2600, 1040, 2705, 1086, 2660, 1070, 2550, 1000, 2800, 1140,  40, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) Climb2",    6, 2550,  910, 2685,  955, 2610,  945, 2400,  900, 2900, 1140,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) MidL2",     6, 2435,  910, 2480,  955, 2450,  945, 2400,  900, 2700,  965,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) Up2B",      6, 2435,  850, 2550,  892, 2480,  878, 2400,  835, 2680,  965,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) GapRB",     6, 2600,  845, 2685,  892, 2648,  878, 2420,  820, 2700,  900,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) Up3B",      6, 2600,  755, 2685,  825, 2648,  800, 2590,  735, 2700,  900,  60, 20, 6, WP_BEAM,          0},
+        {"Factory S(3,1) RyuOn",     6, 2410,  725, 2495,  825, 2450,  760, 2400,  720, 2700,  835,  60, 20, 6, WP_RYU_BTN_ON,    0},
+        // 17i3. Drop back down and ride RyuWind shaft up through broken FactoryCeiling to rCastlevania (room 7)
+        {"Factory S(3,1) DropOffB",  6, 2580,  845, 2685,  892, 2648,  878, 2400,  720, 2700,  900,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) DropL1B",   6, 2435,  910, 2480,  955, 2450,  945, 2400,  835, 2700,  965,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) DropFlrB",  6, 2610, 1040, 2685, 1086, 2660, 1070, 2400,  900, 2710, 1095,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(3,1) ToExit",    6, 2730, 1000, 2860, 1086, 2790, 1070, 2550, 1000, 2900, 1095,  60, 16, 6, WP_BEAM,          0},
+        {"Enter rCastlevania2",    7,    0,    0, 1600, 1216, 2816,  560, 2720,  400, 2910, 1100, 120, 24, 6, WP_BEAM,          0},
     };
     static const int kNumWaypoints = int(sizeof(kWaypoints) / sizeof(kWaypoints[0]));
 

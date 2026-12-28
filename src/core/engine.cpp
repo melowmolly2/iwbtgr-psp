@@ -1971,6 +1971,26 @@ void GameEngine::step_player() {
         player_.hspeed = 0.0f;
     }
 
+    // RyuWind upward wind shaft in rFactoryOutskirts (room 6): (2734, 608, 164x608)
+    if (current_room_id_ == 6 && player_.x >= 2728.0f && player_.x <= 2904.0f &&
+        player_.y >= 590.0f && player_.y <= 1220.0f) {
+        const RuntimeInstance* ryu_btn = find_instance_by_hex(0x000329D5u);
+        bool wind_on = (!ryu_btn || ryu_btn->sub_state == 0);
+        if (wind_on) {
+            player_.vspeed -= 1.5f;
+            if (player_.vspeed < -9.0f) player_.vspeed = -9.0f;
+        } else {
+            // RyuTrigger: entering the shaft with wind off activates Ryu
+            for (size_t j = 0; j < instances_.size(); ++j) {
+                RuntimeInstance& ryu = instances_[j];
+                if (ryu.exists && ryu.hex_id == 0x000369CCu && ryu.sub_state == 0) {
+                    ryu.sub_state = 1;
+                    break;
+                }
+            }
+        }
+    }
+
     player_.x += player_.hspeed;
     player_.y += player_.vspeed;
 
@@ -2037,12 +2057,30 @@ void GameEngine::step_player() {
             CollBody wb = {inst.x, inst.y, inst.xscale, inst.yscale, sid, 0};
             if (bodies_collide(assets_, pb, wb)) {
                 int target_room = inst.warp_room_id;
-                bool has_xy = (inst.warp_x != 0.0f || inst.warp_y != 0.0f);
-                bool has_off = (inst.warp_xhoff != 0.0f || inst.warp_yvoff != 0.0f);
+                float wx = inst.warp_x;
+                float wy = inst.warp_y;
+                float xhoff = inst.warp_xhoff;
+                float yvoff = inst.warp_yvoff;
+                // rFactoryOutskirts/002BDFFA.gml: only redirect to (3040,624) after Dracula is defeated
+                if (current_room_id_ == 6 && inst.hex_id == 0x002BDFFAu) {
+                    if (boss_orbs_ & ORB_DRACULA) {
+                        target_room = -1;
+                        wx = 3040.0f;
+                        wy = 624.0f;
+                    } else {
+                        target_room = 7; // rCastlevania playerStart (1504, 992)
+                        wx = 0.0f;
+                        wy = 0.0f;
+                    }
+                    xhoff = 0.0f;
+                    yvoff = 0.0f;
+                }
+                bool has_xy = (wx != 0.0f || wy != 0.0f);
+                bool has_off = (xhoff != 0.0f || yvoff != 0.0f);
                 if (target_room >= 0) {
-                    if (!change_room(target_room, inst.warp_x != 0.0f, inst.warp_x,
-                                     inst.warp_y != 0.0f, inst.warp_y,
-                                     inst.warp_xhoff, inst.warp_yvoff, !has_xy && !has_off)) {
+                    if (!change_room(target_room, wx != 0.0f, wx,
+                                     wy != 0.0f, wy,
+                                     xhoff, yvoff, !has_xy && !has_off)) {
                         char buf[96];
                         std::snprintf(buf, sizeof(buf), "WARP FAILED -> %s", room_name_from_id(target_room));
                         banner_text_ = buf;
@@ -2053,10 +2091,10 @@ void GameEngine::step_player() {
                     banner_timer_ = 90;
                     kill_player();
                 } else if (has_xy || has_off) {
-                    // Intra-room warp (e.g., rZelda cave/stairs)
-                    change_room(current_room_id_, inst.warp_x != 0.0f, inst.warp_x,
-                                inst.warp_y != 0.0f, inst.warp_y,
-                                inst.warp_xhoff, inst.warp_yvoff, false);
+                    // Intra-room warp (e.g., rZelda cave/stairs, or rFactoryOutskirts post-Dracula)
+                    change_room(current_room_id_, wx != 0.0f, wx,
+                                wy != 0.0f, wy,
+                                xhoff, yvoff, false);
                 } else if (inst.obj_type == OBJ_BOSS_TELEPORTER) {
                     banner_text_ = "DEFEAT BOSS TO UNLOCK TELEPORTER";
                     banner_timer_ = 75;
@@ -2087,6 +2125,17 @@ void GameEngine::step_bullets() {
                 CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
                 if (bodies_collide(assets_, bb, sb)) {
                     fire_user0(inst);
+                }
+            } else if (current_room_id_ == 6 && inst.hex_id == 0x000329D5u && inst.sprite_id >= 0) {
+                // RyuButton: toggles RyuWind <-> RyuTrigger
+                CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
+                if (bodies_collide(assets_, bb, sb)) {
+                    b.active = false;
+                    if (inst.timer <= 0) {
+                        inst.timer = 5;
+                        inst.sub_state = inst.sub_state ? 0 : 1;
+                        inst.image_index = inst.sub_state ? 0.0f : 1.0f;
+                    }
                 }
             } else if ((inst.obj_type == OBJ_TYSON || inst.obj_type == OBJ_DRACULA_INTRO ||
                         inst.obj_type == OBJ_MECHA_BIRDO || inst.obj_type == OBJ_CLOWN_CAR ||
@@ -2450,6 +2499,43 @@ void GameEngine::step_instances() {
             float f = float(inst.timer) * 0.05f;
             if (f > 1.0f) f = 1.0f;
             inst.x = inst.xstart - 88.0f * (f * f);
+        }
+
+        // rFactoryOutskirts RyuButton / Ryu / FactoryCeiling puzzle
+        if (current_room_id_ == 6 && inst.hex_id == 0x000329D5u && inst.timer > 0) {
+            --inst.timer;
+        }
+        if (current_room_id_ == 6 && inst.hex_id == 0x000369CCu) {
+            const RuntimeInstance* ryu_btn = find_instance_by_hex(0x000329D5u);
+            bool wind_on = (!ryu_btn || ryu_btn->sub_state == 0);
+            if (inst.sub_state == 1 && wind_on) {
+                inst.sub_state = 2;
+                inst.flags |= FLAG_VISIBLE;
+                inst.vspeed = -2.0f;
+            }
+            if (inst.sub_state == 2) {
+                inst.vspeed -= 0.5f;
+                if (inst.vspeed < -10.0f) inst.vspeed = -10.0f;
+                if (inst.y <= 640.0f) {
+                    for (size_t j = 0; j < instances_.size(); ++j) {
+                        RuntimeInstance& ceil = instances_[j];
+                        if (ceil.exists && ceil.hex_id == 0x0027E842u && (ceil.flags & FLAG_SOLID)) {
+                            ceil.flags &= uint16_t(~FLAG_SOLID);
+                            ceil.vspeed = inst.vspeed;
+                            break;
+                        }
+                    }
+                    inst.sub_state = 3;
+                }
+            }
+            if (inst.sub_state == 3 && inst.y < 420.0f) {
+                inst.exists = false;
+                inst.vspeed = 0.0f;
+            }
+        }
+        if (current_room_id_ == 6 && inst.hex_id == 0x0027E842u && inst.vspeed < 0.0f && inst.y < 420.0f) {
+            inst.exists = false;
+            inst.vspeed = 0.0f;
         }
 
         // FirstRoomSpike stops on FirstRoomSpikeWall
