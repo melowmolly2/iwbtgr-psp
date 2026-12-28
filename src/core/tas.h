@@ -7,6 +7,16 @@
 
 namespace iwbtgr {
 
+enum TasMode {
+    TAS_MODE_BOSS_RUSH = 0,
+    TAS_MODE_STORY = 1
+};
+
+struct TasSplit {
+    uint32_t frame;
+    std::string name;
+};
+
 struct TasSegment {
     uint32_t count;
     uint32_t buttons;
@@ -21,6 +31,17 @@ public:
     void start_record();
     void stop();
 
+    void set_mode(TasMode mode) { mode_ = mode; }
+    void set_difficulty(int diff) { difficulty_ = diff; }
+    TasMode mode() const { return mode_; }
+    int difficulty() const { return difficulty_; }
+
+    void add_split(const std::string& name);
+    void clear_splits() { splits_.clear(); }
+    const std::vector<TasSplit>& splits() const { return splits_; }
+    const char* current_split_name() const;
+    int current_split_index() const;
+
     bool is_replaying() const { return replaying_; }
     bool is_recording() const { return recording_; }
 
@@ -33,6 +54,9 @@ public:
 
 private:
     std::vector<TasSegment> segments_;
+    std::vector<TasSplit> splits_;
+    TasMode mode_ = TAS_MODE_BOSS_RUSH;
+    int difficulty_ = 0;
     bool replaying_ = false;
     bool recording_ = false;
     size_t seg_idx_ = 0;

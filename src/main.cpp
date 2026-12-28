@@ -11,6 +11,9 @@
 #endif
 
 #include "core/engine.h"
+#ifdef IWBTGR_PLATFORM_WIN32
+#include "core/tas_solver.h"
+#endif
 #include "platform/platform.h"
 
 using namespace iwbtgr;
@@ -601,6 +604,7 @@ int main(int argc, char** argv) {
     bool headless = false;
     bool headless_bot = false;
     bool bot_boss_rush = false;
+    std::string solve_story_file;
     std::string tas_replay_file;
     std::string tas_record_file;
     std::string assets_root = "assets";
@@ -609,6 +613,10 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[i], "--headless-test") == 0) headless = true;
         else if (std::strcmp(argv[i], "--headless-bot-test") == 0) headless_bot = true;
         else if (std::strcmp(argv[i], "--bot-boss-rush") == 0) bot_boss_rush = true;
+        else if (std::strcmp(argv[i], "--solve-story-tas") == 0) {
+            if (i + 1 < argc && argv[i + 1][0] != '-') solve_story_file = argv[++i];
+            else solve_story_file = "story_speedrun.tas";
+        }
         else if (std::strcmp(argv[i], "--tas") == 0 && i + 1 < argc) tas_replay_file = argv[++i];
         else if (std::strcmp(argv[i], "--record-tas") == 0 && i + 1 < argc) tas_record_file = argv[++i];
         else if (std::strcmp(argv[i], "--assets") == 0 && i + 1 < argc) {
@@ -650,9 +658,15 @@ int main(int argc, char** argv) {
         plat_shutdown();
         return rc;
     }
+    if (!solve_story_file.empty()) {
+        bool ok = solve_story_tas(assets_root, solve_story_file);
+        plat_shutdown();
+        return ok ? 0 : 1;
+    }
 #else
     (void)headless;
     (void)headless_bot;
+    (void)solve_story_file;
 #endif
 
     std::unique_ptr<GameEngine> engine(new GameEngine());

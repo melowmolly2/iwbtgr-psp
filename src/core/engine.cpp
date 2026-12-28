@@ -82,6 +82,7 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     std::string data_root = "data";
     save_path_ = SAVE_FILENAME;
     tas_replay_path_ = "replay.tas";
+    story_tas_path_ = "story_speedrun.tas";
     if (assets_root_.size() > 6 &&
         assets_root_.compare(assets_root_.size() - 6, 6, "assets") == 0 &&
         (assets_root_[assets_root_.size() - 7] == '/' ||
@@ -90,6 +91,7 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
         data_root = base + "data";
         save_path_ = base + SAVE_FILENAME;
         tas_replay_path_ = base + "replay.tas";
+        story_tas_path_ = base + "story_speedrun.tas";
     }
     has_replay_tas_ = false;
     {
@@ -99,6 +101,15 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
             has_replay_tas_ = true;
         }
     }
+    has_story_tas_ = false;
+    {
+        FILE* sf = std::fopen(story_tas_path_.c_str(), "rb");
+        if (sf) {
+            std::fclose(sf);
+            has_story_tas_ = true;
+        }
+    }
+    last_split_idx_ = -1;
     plat_audio_init(data_root);
 
     std::memset(&save_, 0, sizeof(save_));
@@ -311,6 +322,11 @@ void GameEngine::reset_room_instances() {
         inst.angle = d.angle;
         inst.hspeed = d.hspeed;
         inst.vspeed = d.vspeed;
+        if (inst.flags & FLAG_TRIGGER) {
+            // Safeguard: convert_assets regex previously leaked quoted t/o="vspeed=..." onto trigger instances
+            inst.hspeed = 0.0f;
+            inst.vspeed = 0.0f;
+        }
         inst.warp_room_id = d.warp_room_id;
         inst.param_i = d.param_i;
         inst.warp_x = d.warp_x;
@@ -348,6 +364,12 @@ void GameEngine::reset_room_instances() {
             inst.image_speed = 0.1f;
             inst.flags |= FLAG_PLATFORM;
         }
+        if (inst.obj_type == OBJ_SPIKE_TRAP) {
+            // Match SpikeTrap.gml: top surface is rideable platform; underside/body kills only while slamming down
+            inst.flags |= FLAG_PLATFORM;
+            inst.flags &= ~FLAG_KILLER;
+            inst.alarm[0] = -1;
+        }
         if (inst.obj_type == OBJ_BLOCK_TRAP_DESTRUCTIBLE) {
             inst.flags |= FLAG_SOLID;
             int ix = int(inst.x);
@@ -377,6 +399,9 @@ void GameEngine::reset_room_instances() {
         if (inst.obj_type == OBJ_TYSON_DOOR) {
             if (boss_orbs_ & ORB_TYSON) {
                 inst.exists = false;
+            } else if (!boss_rush_mode_ && inst.x < 3500.0f) {
+                // Keep the left entrance door open in Story Mode until Kid crosses into Tyson's arena
+                inst.flags &= ~(FLAG_SOLID | FLAG_VISIBLE);
             } else {
                 inst.flags |= FLAG_SOLID;
             }
@@ -1320,7 +1345,10 @@ void GameEngine::execute_trigger_action(RuntimeInstance& trig, const TriggerActi
                                : nullptr;
     switch (act.op) {
         case TRIG_SET_VSPEED:
-            if (tgt && tgt->exists) tgt->vspeed = act.value;
+            if (tgt && tgt->exists) {
+                tgt->vspeed = act.value;
+                if (tgt->obj_type == OBJ_KUMO_PLATFORM) tgt->active = true;
+            }
             break;
         case TRIG_SET_VISIBLE:
             if (tgt && tgt->exists) tgt->flags |= FLAG_VISIBLE;
@@ -1329,6 +1357,7 @@ void GameEngine::execute_trigger_action(RuntimeInstance& trig, const TriggerActi
             if (tgt && tgt->exists) {
                 tgt->flags |= FLAG_VISIBLE;
                 tgt->vspeed = act.value;
+                if (tgt->obj_type == OBJ_KUMO_PLATFORM) tgt->active = true;
             }
             break;
         case TRIG_SET_ACTIVE:
@@ -1502,6 +1531,12 @@ void GameEngine::step(uint32_t buttons) {
         if (tas_.is_replaying()) {
             uint32_t rep = tas_.next_replay_buttons() & ~ui_mask;
             effective_buttons = rep | (buttons & ui_mask);
+            int sidx = tas_.current_split_index();
+            if (sidx != last_split_idx_ && sidx >= 0) {
+                last_split_idx_ = sidx;
+                banner_text_ = std::string("SPLIT: ") + tas_.current_split_name();
+                banner_timer_ = 75;
+            }
         } else if (bot_enabled_) {
             uint32_t bot_btn = bot_.compute_buttons(*this) & ~ui_mask;
             effective_buttons = bot_btn | (buttons & ui_mask);
@@ -1553,6 +1588,99 @@ void GameEngine::start_bot_boss_rush() {
     start_boss_rush();
 }
 
+GameEngine::GameSnapshot GameEngine::capture_snapshot() const {
+    GameSnapshot s;
+    s.current_room_id = current_room_id_;
+    s.warp_cooldown = warp_cooldown_;
+    s.instances = instances_;
+    s.pending_spawns = pending_spawns_;
+    s.next_spawn_hex = next_spawn_hex_;
+    s.tile_alive = tile_alive_;
+    s.instances_count = instances_.size();
+    s.player = player_;
+    s.spawn_x = spawn_x_;
+    s.spawn_y = spawn_y_;
+    s.cam_x = cam_x_;
+    s.cam_y = cam_y_;
+    std::memcpy(s.bullets, bullets_, sizeof(bullets_));
+    std::memcpy(s.enemy_bullets, enemy_bullets_, sizeof(enemy_bullets_));
+    std::memcpy(s.particles, particles_, sizeof(particles_));
+    s.particle_cursor = particle_cursor_;
+    s.blood_emitting = blood_emitting_;
+    s.blood_emit_timer = blood_emit_timer_;
+    s.blood_emit_x = blood_emit_x_;
+    s.blood_emit_y = blood_emit_y_;
+    s.game_over_active = game_over_active_;
+    s.game_over_timer = game_over_timer_;
+    s.deaths = deaths_;
+    s.ticks = ticks_;
+    s.boss_orbs = boss_orbs_;
+    s.boss_rush_mode = boss_rush_mode_;
+    s.room_changed = room_changed_;
+    s.buttons = buttons_;
+    s.prev_buttons = prev_buttons_;
+    s.pressed = pressed_;
+    s.released = released_;
+    s.banner_timer = banner_timer_;
+    s.saved_toast_timer = saved_toast_timer_;
+    s.error_trap_timer = error_trap_timer_;
+    s.rng_state = rng_state_;
+    s.total_frames = total_frames_;
+    s.bot = bot_;
+    return s;
+}
+
+void GameEngine::restore_snapshot(const GameSnapshot& s) {
+    if (current_room_id_ != s.current_room_id) {
+        load_room_by_id(s.current_room_id);
+    }
+    bool need_map_rebuild = (current_room_id_ != s.current_room_id) ||
+                            (next_spawn_hex_ != s.next_spawn_hex) ||
+                            (instances_.size() != s.instances_count);
+    current_room_id_ = s.current_room_id;
+    warp_cooldown_ = s.warp_cooldown;
+    instances_ = s.instances;
+    pending_spawns_ = s.pending_spawns;
+    next_spawn_hex_ = s.next_spawn_hex;
+    tile_alive_ = s.tile_alive;
+    if (need_map_rebuild) {
+        hex_to_idx_.clear();
+        for (size_t i = 0; i < instances_.size(); ++i) {
+            hex_to_idx_[instances_[i].hex_id] = i;
+        }
+    }
+    player_ = s.player;
+    spawn_x_ = s.spawn_x;
+    spawn_y_ = s.spawn_y;
+    cam_x_ = s.cam_x;
+    cam_y_ = s.cam_y;
+    std::memcpy(bullets_, s.bullets, sizeof(bullets_));
+    std::memcpy(enemy_bullets_, s.enemy_bullets, sizeof(enemy_bullets_));
+    std::memcpy(particles_, s.particles, sizeof(particles_));
+    particle_cursor_ = s.particle_cursor;
+    blood_emitting_ = s.blood_emitting;
+    blood_emit_timer_ = s.blood_emit_timer;
+    blood_emit_x_ = s.blood_emit_x;
+    blood_emit_y_ = s.blood_emit_y;
+    game_over_active_ = s.game_over_active;
+    game_over_timer_ = s.game_over_timer;
+    deaths_ = s.deaths;
+    ticks_ = s.ticks;
+    boss_orbs_ = s.boss_orbs;
+    boss_rush_mode_ = s.boss_rush_mode;
+    room_changed_ = s.room_changed;
+    buttons_ = s.buttons;
+    prev_buttons_ = s.prev_buttons;
+    pressed_ = s.pressed;
+    released_ = s.released;
+    banner_timer_ = s.banner_timer;
+    saved_toast_timer_ = s.saved_toast_timer;
+    error_trap_timer_ = s.error_trap_timer;
+    rng_state_ = s.rng_state;
+    total_frames_ = s.total_frames;
+    bot_ = s.bot;
+}
+
 bool GameEngine::start_tas_replay(const std::string& path) {
     if (!tas_.load_file(path)) return false;
     bot_enabled_ = false;
@@ -1561,7 +1689,14 @@ bool GameEngine::start_tas_replay(const std::string& path) {
     prev_buttons_ = 0;
     pressed_ = 0;
     released_ = 0;
-    start_boss_rush();
+    last_split_idx_ = -1;
+    if (tas_.mode() == TAS_MODE_STORY) {
+        start_new_game(tas_.difficulty());
+        banner_text_ = "STORY SPEEDRUN TAS";
+        banner_timer_ = 90;
+    } else {
+        start_boss_rush();
+    }
     tas_.start_replay();
     return true;
 }
@@ -1598,7 +1733,7 @@ void GameEngine::start_boss_rush() {
 }
 
 void GameEngine::step_title() {
-    int items = 6 + (save_.valid ? 1 : 0) + (has_replay_tas_ ? 1 : 0);
+    int items = 6 + (save_.valid ? 1 : 0) + (has_story_tas_ ? 1 : 0) + (has_replay_tas_ ? 1 : 0);
     if (pressed_ & BTN_UP) title_cursor_ = (title_cursor_ + items - 1) % items;
     if (pressed_ & BTN_DOWN) title_cursor_ = (title_cursor_ + 1) % items;
 
@@ -1614,6 +1749,10 @@ void GameEngine::step_title() {
         if (idx == 3) { bot_enabled_ = false; tas_.stop(); start_boss_rush(); return; }
         if (idx == 4) { start_bot_boss_rush(); return; }
         idx -= 5;
+        if (has_story_tas_) {
+            if (idx == 0) { start_tas_replay(story_tas_path_); return; }
+            --idx;
+        }
         if (has_replay_tas_) {
             if (idx == 0) { start_tas_replay(tas_replay_path_); return; }
             --idx;
@@ -1827,12 +1966,16 @@ void GameEngine::step_player() {
         if (sid < 0) continue;
         CollBody plb = {inst.x, inst.y, inst.xscale, inst.yscale, sid, 0};
         if (bodies_collide(assets_, pb, plb)) {
-            if (player_.y - player_.vspeed * 0.5f <= inst.y) {
+            float up_pad = (inst.vspeed < 0.0f) ? (std::fabs(inst.vspeed) + 2.0f) : 0.0f;
+            if (player_.y - player_.vspeed * 0.5f <= inst.y + up_pad) {
                 player_.djump = true;
                 float yp = player_.y;
                 player_.y = inst.y - 9.0f;
                 if (!place_free(player_.x, player_.y)) {
                     player_.y = yp;
+                }
+                if (inst.hspeed != 0.0f && place_free(player_.x + inst.hspeed, player_.y)) {
+                    player_.x += inst.hspeed;
                 }
                 player_.vspeed = (inst.vspeed >= 0.0f) ? inst.vspeed : 0.0f;
                 player_.on_platform = true;
@@ -2270,6 +2413,26 @@ void GameEngine::step_instances() {
             if (inst.vspeed < 0.0f && inst.y < 1240.0f) inst.y = 1792.0f;
         }
 
+        // SpikeTrap crusher-elevator (SpikeTrap.gml: slam down at vspeed=36, wait 250f, rise at vspeed=-1)
+        if (inst.obj_type == OBJ_SPIKE_TRAP) {
+            if (inst.alarm[0] > 0) {
+                if (--inst.alarm[0] == 0) {
+                    inst.vspeed = -1.0f;
+                }
+            }
+            if (inst.y > 860.0f) {
+                inst.vspeed = 0.0f;
+                inst.y = 860.0f;
+                inst.alarm[0] = 250;
+            }
+            if (inst.y < inst.ystart) {
+                inst.vspeed = 0.0f;
+                inst.y = inst.ystart;
+            }
+            if (inst.vspeed > 0.0f) inst.flags |= FLAG_KILLER;
+            else inst.flags &= ~FLAG_KILLER;
+        }
+
         // KumoPlatform returns to ystart when inactive and stops on KumoStopper
         if (inst.obj_type == OBJ_KUMO_PLATFORM) {
             if (!inst.active) {
@@ -2360,6 +2523,14 @@ void GameEngine::step_instances() {
                 }
             };
             bool in_arena = (player_.x >= 3200.0f && player_.x < 4000.0f && player_.y < 608.0f);
+            if (in_arena && player_.x >= 3248.0f) {
+                for (size_t dk = 0; dk < instances_.size(); ++dk) {
+                    RuntimeInstance& d = instances_[dk];
+                    if (d.exists && d.obj_type == OBJ_TYSON_DOOR && d.x < 3500.0f) {
+                        d.flags |= FLAG_SOLID | FLAG_VISIBLE;
+                    }
+                }
+            }
             if (inst.sub_state == 0 && (inst.active || in_arena)) {
                 inst.flags |= FLAG_VISIBLE;
                 if (++inst.timer >= 60 || (pressed_ & BTN_SKIP)) {
@@ -3469,10 +3640,21 @@ void GameEngine::render() {
             plat_draw_text_screen(6, 4, hud, make_rgba(255, 255, 255), 1);
         }
         if (bot_enabled_ || tas_.is_replaying()) {
-            const char* badge = tas_.is_replaying() ? "TAS" : "BOT";
-            uint32_t bcol = tas_.is_replaying() ? make_rgba(255, 230, 100) : make_rgba(110, 230, 255);
-            plat_draw_rect_screen(436, 16, 40, 12, make_rgba(0, 0, 0, 195));
-            plat_draw_text_screen(444, 18, badge, bcol, 1);
+            if (tas_.is_replaying()) {
+                uint32_t f = tas_.current_frame();
+                uint32_t total_sec = f / 50u;
+                uint32_t mins = total_sec / 60u;
+                uint32_t secs = total_sec % 60u;
+                uint32_t tenths = ((f % 50u) * 10u) / 50u;
+                char tbuf[32];
+                std::snprintf(tbuf, sizeof(tbuf), "TAS %02u:%02u.%u",
+                              unsigned(mins), unsigned(secs), unsigned(tenths));
+                plat_draw_rect_screen(372, 16, 104, 12, make_rgba(0, 0, 0, 195));
+                plat_draw_text_screen(378, 18, tbuf, make_rgba(255, 230, 100), 1);
+            } else {
+                plat_draw_rect_screen(436, 16, 40, 12, make_rgba(0, 0, 0, 195));
+                plat_draw_text_screen(444, 18, "BOT", make_rgba(110, 230, 255), 1);
+            }
         }
     } else if (state_ == STATE_TITLE) {
         plat_draw_rect_screen(0, 0, PSP_W, PSP_H, make_rgba(8, 10, 20, 220));
@@ -3496,6 +3678,7 @@ void GameEngine::render() {
         item("NEW GAME - VERY HARD");
         item("BOSS RUSH (8 BOSSES)");
         item("BOT: BOSS RUSH (8 BOSSES)");
+        if (has_story_tas_) item("SPEEDRUN: STORY.TAS");
         if (has_replay_tas_) item("PLAY REPLAY.TAS");
         item((display_mode_ == DISPLAY_LETTERBOX) ? "ASPECT: LETTERBOX (358x272)" : "ASPECT: STRETCH (480x272)");
 

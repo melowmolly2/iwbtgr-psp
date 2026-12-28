@@ -10,6 +10,7 @@ g++ -O2 -std=c++14 -Wall -Wextra -DIWBTGR_PLATFORM_WIN32 ^
     src\core\collision.cpp ^
     src\core\engine.cpp ^
     src\core\tas.cpp ^
+    src\core\tas_solver.cpp ^
     src\platform\win32_platform.cpp ^
     -lgdi32 -luser32 -lwinmm ^
     -o iwbtgr_psp_preview.exe

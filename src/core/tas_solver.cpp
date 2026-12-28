@@ -1,0 +1,461 @@
+#include "tas_solver.h"
+#include "engine.h"
+#include "tas.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+namespace iwbtgr {
+
+namespace {
+
+enum WaypointKind {
+    WP_BEAM = 0,
+    WP_WAIT_ELEVATOR = 1,
+    WP_BOARD_CRUSHER = 2,
+    WP_BOSS_BOT = 3
+};
+
+struct SolverWaypoint {
+    const char* split_name;
+    int target_room;
+    float x0, y0, x1, y1;
+    float goal_x, goal_y;
+    float clamp_x0, clamp_y0, clamp_x1, clamp_y1;
+    int max_chunks;
+    int beam_width;
+    int chunk_frames;
+    WaypointKind kind;
+    uint16_t target_orb;
+};
+
+struct ActionPattern {
+    uint32_t f[6];
+    int len;
+};
+
+// 8 compact micro-patterns covering run, idle, jump, double-jump rising edge, and short hop
+static const ActionPattern kActions[] = {
+    {{BTN_RIGHT, BTN_RIGHT, BTN_RIGHT, BTN_RIGHT, BTN_RIGHT, BTN_RIGHT}, 6},
+    {{BTN_LEFT,  BTN_LEFT,  BTN_LEFT,  BTN_LEFT,  BTN_LEFT,  BTN_LEFT},  6},
+    {{0u,        0u,        0u,        0u,        0u,        0u},        6},
+    {{BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP}, 6},
+    {{BTN_LEFT  | BTN_JUMP, BTN_LEFT  | BTN_JUMP, BTN_LEFT  | BTN_JUMP, BTN_LEFT  | BTN_JUMP, BTN_LEFT  | BTN_JUMP, BTN_LEFT  | BTN_JUMP}, 6},
+    {{BTN_RIGHT, BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP}, 6},
+    {{BTN_LEFT,  BTN_LEFT  | BTN_JUMP, BTN_LEFT  | BTN_JUMP, BTN_LEFT | BTN_JUMP, BTN_LEFT | BTN_JUMP, BTN_LEFT | BTN_JUMP}, 6},
+    {{0u,        BTN_JUMP,  BTN_JUMP,  BTN_JUMP,  BTN_JUMP,  BTN_JUMP},  6},
+};
+static const int kNumActions = int(sizeof(kActions) / sizeof(kActions[0]));
+
+struct BeamNode {
+    GameEngine::GameSnapshot snap;
+    std::vector<uint32_t> inputs; // exact per-frame button history for this waypoint
+    float score;
+    int parent_bucket_hits;
+};
+
+static uint64_t make_bucket_key(const GameEngine& eng) {
+    const PlayerState& p = eng.player();
+    int64_t bx = int64_t(std::floor(p.x / 10.0f));
+    int64_t by = int64_t(std::floor(p.y / 10.0f));
+    int64_t dj = p.djump ? 1 : 0;
+    int64_t bv = int64_t(std::floor((p.vspeed + 12.0f) / 3.0f));
+    if (bv < 0) bv = 0;
+    if (bv > 15) bv = 15;
+    int64_t rm = int64_t(eng.current_room_id() & 0x3F);
+    // Pack into 64 bits
+    uint64_t ux = uint64_t(bx + 4096) & 0xFFFFu;
+    uint64_t uy = uint64_t(by + 4096) & 0xFFFFu;
+    return (ux << 32) | (uy << 16) | (uint64_t(rm) << 6) | (uint64_t(bv) << 1) | uint64_t(dj);
+}
+
+static bool in_box(const GameEngine& eng, const SolverWaypoint& wp) {
+    if (eng.current_room_id() != wp.target_room) return false;
+    const PlayerState& p = eng.player();
+    if (!p.alive || p.x < wp.x0 || p.x > wp.x1 || p.y < wp.y0 || p.y > wp.y1) return false;
+    // Don't hand off a split while airborne without a double-jump left
+    if (wp.kind == WP_BEAM && !p.djump && p.vspeed > 0.0f) return false;
+    if (wp.kind == WP_BOARD_CRUSHER) {
+        const RuntimeInstance* st = eng.find_instance_by_hex(0x00276968u);
+        if (!st || !st->exists || st->y < 855.0f || st->vspeed > 0.0f) return false;
+    }
+    return true;
+}
+
+static bool solve_wait_elevator(GameEngine& eng, TasRunner& tas, const SolverWaypoint& wp) {
+    uint32_t start_total = tas.total_frames();
+    const int max_frames = wp.max_chunks * wp.chunk_frames;
+    for (int f = 1; f <= max_frames; ++f) {
+        eng.step(0u);
+        tas.record_buttons(0u);
+        if (!eng.player().alive || eng.game_over_active()) {
+            std::fprintf(stderr, "FAIL: Kid died waiting on elevator '%s' at f=%d p=(%.0f,%.0f)\n",
+                         wp.split_name, f, eng.player().x, eng.player().y);
+            return false;
+        }
+        if (eng.player().y <= wp.y1) {
+            tas.add_split(wp.split_name);
+            std::printf("  [SPLIT] %-24s +%4u frames (total=%5u, p=(%.0f,%.0f), room=%d)\n",
+                        wp.split_name,
+                        unsigned(tas.total_frames() - start_total),
+                        unsigned(tas.total_frames()),
+                        eng.player().x, eng.player().y,
+                        eng.current_room_id());
+            std::fflush(stdout);
+            return true;
+        }
+    }
+    const RuntimeInstance* st = eng.find_instance_by_hex(0x00276968u);
+    std::fprintf(stderr, "FAIL: Elevator '%s' timed out after %d frames (p=(%.0f,%.0f) st_y=%.1f st_v=%.1f)\n",
+                 wp.split_name, max_frames, eng.player().x, eng.player().y,
+                 st ? st->y : -1.0f, st ? st->vspeed : 0.0f);
+    return false;
+}
+
+static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWaypoint& wp) {
+    std::vector<BeamNode> beam;
+    {
+        BeamNode root;
+        root.snap = eng.capture_snapshot();
+        root.score = std::fabs(eng.player().x - wp.goal_x) +
+                     1.35f * std::fabs(eng.player().y - wp.goal_y);
+        root.parent_bucket_hits = 0;
+        beam.push_back(std::move(root));
+    }
+
+    int step_len = (wp.chunk_frames >= 1 && wp.chunk_frames <= 6) ? wp.chunk_frames : 6;
+    std::vector<BeamNode> next_beam;
+    next_beam.reserve(size_t(wp.beam_width) * size_t(kNumActions));
+    std::unordered_map<uint64_t, size_t> bucket_best;
+
+    for (int chunk = 0; chunk < wp.max_chunks; ++chunk) {
+        next_beam.clear();
+        bucket_best.clear();
+
+        for (size_t bi = 0; bi < beam.size(); ++bi) {
+            const BeamNode& parent = beam[bi];
+            for (int ai = 0; ai < kNumActions; ++ai) {
+                eng.restore_snapshot(parent.snap);
+                const ActionPattern& act = kActions[ai];
+                bool dead = false;
+                bool hit_goal = false;
+                int goal_len = step_len;
+
+                for (int fi = 0; fi < step_len; ++fi) {
+                    eng.step(act.f[fi]);
+                    if (!eng.player().alive || eng.game_over_active()) {
+                        dead = true;
+                        break;
+                    }
+                    if (in_box(eng, wp)) {
+                        hit_goal = true;
+                        goal_len = fi + 1;
+                        break;
+                    }
+                }
+                if (dead) continue;
+
+                const PlayerState& p = eng.player();
+                if (!hit_goal) {
+                    if (p.x < wp.clamp_x0 || p.x > wp.clamp_x1 ||
+                        p.y < wp.clamp_y0 || p.y > wp.clamp_y1) {
+                        continue;
+                    }
+                }
+
+                if (hit_goal) {
+                    std::vector<uint32_t> sol = parent.inputs;
+                    for (int fi = 0; fi < goal_len; ++fi) sol.push_back(act.f[fi]);
+                    BeamNode win;
+                    win.snap = eng.capture_snapshot();
+                    win.inputs = std::move(sol);
+                    win.score = -1e9f;
+                    win.parent_bucket_hits = 0;
+                    beam.clear();
+                    beam.push_back(std::move(win));
+                    goto solved;
+                }
+
+                float dx = std::fabs(p.x - wp.goal_x);
+                float dy = std::fabs(p.y - wp.goal_y);
+                float score = dx + 1.35f * dy + float(chunk) * 0.15f;
+                // Slightly prefer keeping double-jump available when roughly tied
+                if (!p.djump) score += 6.0f;
+
+                uint64_t key = make_bucket_key(eng);
+                auto it = bucket_best.find(key);
+                if (it != bucket_best.end()) {
+                    if (score < next_beam[it->second].score) {
+                        BeamNode& dst = next_beam[it->second];
+                        dst.snap = eng.capture_snapshot();
+                        dst.inputs = parent.inputs;
+                        for (int fi = 0; fi < step_len; ++fi) dst.inputs.push_back(act.f[fi]);
+                        dst.score = score;
+                    }
+                    continue;
+                }
+
+                BeamNode cand;
+                cand.snap = eng.capture_snapshot();
+                cand.inputs = parent.inputs;
+                for (int fi = 0; fi < step_len; ++fi) cand.inputs.push_back(act.f[fi]);
+                cand.score = score;
+                cand.parent_bucket_hits = 0;
+                bucket_best[key] = next_beam.size();
+                next_beam.push_back(std::move(cand));
+            }
+        }
+
+        if (next_beam.empty()) {
+            std::fprintf(stderr, "FAIL: beam emptied on split '%s' at chunk %d (prev_best p=(%.0f,%.0f) dj=%d v=%.1f room=%d alive=%d)\n",
+                         wp.split_name, chunk,
+                         beam[0].snap.player.x, beam[0].snap.player.y,
+                         beam[0].snap.player.djump ? 1 : 0,
+                         beam[0].snap.player.vspeed,
+                         beam[0].snap.current_room_id,
+                         beam[0].snap.player.alive ? 1 : 0);
+            return false;
+        }
+
+        std::sort(next_beam.begin(), next_beam.end(),
+                  [](const BeamNode& a, const BeamNode& b) { return a.score < b.score; });
+        if (int(next_beam.size()) > wp.beam_width) {
+            next_beam.resize(size_t(wp.beam_width));
+        }
+        if (chunk > 0 && chunk % 10 == 0) {
+            std::printf("    ... %-24s chunk %3d/%3d best=(%.0f,%.0f) score=%.1f beam=%u\n",
+                        wp.split_name, chunk, wp.max_chunks,
+                        beam[0].snap.player.x, beam[0].snap.player.y,
+                        beam[0].score, unsigned(beam.size()));
+            std::fflush(stdout);
+        }
+        beam.swap(next_beam);
+    }
+
+    std::fprintf(stderr, "FAIL: max_chunks (%d) reached on split '%s' (best p=(%.0f,%.0f) score=%.1f)\n",
+                 wp.max_chunks, wp.split_name,
+                 beam[0].snap.player.x, beam[0].snap.player.y, beam[0].score);
+    return false;
+
+solved:
+    // Record the winning frames into TasRunner and advance master state
+    for (size_t i = 0; i < beam[0].inputs.size(); ++i) {
+        tas.record_buttons(beam[0].inputs[i]);
+    }
+    eng.restore_snapshot(beam[0].snap);
+    tas.add_split(wp.split_name);
+    std::printf("  [SPLIT] %-24s +%4u frames (total=%5u, p=(%.0f,%.0f), room=%d)\n",
+                wp.split_name,
+                unsigned(beam[0].inputs.size()),
+                unsigned(tas.total_frames()),
+                eng.player().x, eng.player().y,
+                eng.current_room_id());
+    std::fflush(stdout);
+    return true;
+}
+
+static bool solve_boss_with_bot(GameEngine& eng, TasRunner& tas, const SolverWaypoint& wp) {
+    uint32_t start_total = tas.total_frames();
+    const int max_frames = wp.max_chunks * wp.chunk_frames;
+    for (int f = 1; f <= max_frames; ++f) {
+        uint32_t b = eng.compute_bot_buttons();
+        eng.step(b);
+        tas.record_buttons(b);
+        if (!eng.player().alive || eng.game_over_active()) {
+            std::fprintf(stderr, "FAIL: Kid died during boss split '%s' at f=%d p=(%.0f,%.0f)\n",
+                         wp.split_name, f, eng.player().x, eng.player().y);
+            return false;
+        }
+        if (eng.boss_orbs() & wp.target_orb) {
+            tas.add_split(wp.split_name);
+            std::printf("  [SPLIT] %-24s +%4u frames (total=%5u, orbs=0x%02x, p=(%.0f,%.0f))\n",
+                        wp.split_name,
+                        unsigned(tas.total_frames() - start_total),
+                        unsigned(tas.total_frames()),
+                        unsigned(eng.boss_orbs()),
+                        eng.player().x, eng.player().y);
+            return true;
+        }
+    }
+    std::fprintf(stderr, "FAIL: Boss split '%s' timed out after %d frames (p=(%.0f,%.0f))\n",
+                 wp.split_name, max_frames, eng.player().x, eng.player().y);
+    return false;
+}
+
+} // namespace
+
+bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_path) {
+    std::printf("=== IWBTGR Story-Mode Speedrun TAS Solver (rGuy1 Opening -> Mike Tyson) ===\n");
+    std::unique_ptr<GameEngine> eng(new GameEngine());
+    if (!eng->init(assets_root, /*skip_title=*/false)) {
+        std::fprintf(stderr, "FAIL: solver engine.init() failed\n");
+        return false;
+    }
+    eng->start_new_game(0);
+    // Let Kid settle 1 frame? start_new_game spawns at (2577, 1303) cleanly on block top 1312
+    // Exact rGuy1 geometry waypoints (Opening -> Cherry Tree -> Left Chimney -> SpikeTrap Elevator -> Spike Maze -> Mike Tyson -> Exit)
+    static const SolverWaypoint kWaypoints[] = {
+        // 1. S(3,2) -> S(3,1): jump up through ceiling gap x=2496..2592 and land on floor y=1184 (x>=2595)
+        {"S(3,2)->S(3,1)",         0, 2594, 1100, 2680, 1180, 2620, 1170, 2420, 1080, 2720, 1340,  40, 24, 4, WP_BEAM,          0},
+        // 2. S(3,1): run right past falling fruits & climb right-side ledges up to y=960/928
+        {"S(3,1) Climb Right",     0, 3030,  860, 3190,  960, 3140,  910, 2420,  640, 3200, 1220,  80, 24, 6, WP_BEAM,          0},
+        // 3. S(3,1) -> S(2,1): cross left along y=928 past cherry tree over x=2368..2432 wall
+        {"S(3,1) Cherry Tree",     0, 2260,  640, 2380,  940, 2330,  880, 2240,  620, 3200, 1100,  80, 24, 6, WP_BEAM,          0},
+        // 4a. S(2,1): land solidly on KumoPlatform 1 (2184..2295, y=928)
+        {"S(2,1) On Cloud 1",      0, 2190,  890, 2290,  925, 2240,  919, 2140,  760, 2420, 1090,  40, 32, 6, WP_BEAM,          0},
+        // 4b. S(2,1): hop from Cloud 1 onto KumoPlatform 2 (1984..2095, y=1024)
+        {"S(2,1) On Cloud 2",      0, 1990,  960, 2090, 1022, 2040, 1015, 1940,  760, 2320, 1100,  50, 32, 6, WP_BEAM,          0},
+        // 4c. S(2,1): bounce off Cloud 3 (1760..1872, y=960) before dropping to Cloud 4
+        {"S(2,1) On Cloud 3",      0, 1770,  880, 1872,  958, 1820,  945, 1740,  760, 2120, 1095,  50, 32, 6, WP_BEAM,          0},
+        // 4d. S(2,1): drop left from Cloud 3 onto KumoPlatform 4 (1633..1744, y=1088)
+        {"S(2,1) On Cloud 4",      0, 1636,  930, 1740, 1086, 1680, 1040, 1600,  760, 1900, 1110,  70, 48, 6, WP_BEAM,          0},
+        // 4c. S(2,1): ride KumoPlatform 4 up to y=944 & climb spike-free left chimney onto block (1568..1632, y=896)
+        {"S(2,1) Left Ledge",      0, 1585,  820, 1645,  892, 1616,  875, 1570,  760, 1760, 1120,  80, 48, 6, WP_BEAM,          0},
+        // 4d. S(2,1): hop right onto block (1664..1760, y=864) to trigger SpikeTrap crusher (0006C4F8 at 1664,856)
+        {"S(2,1) Trigger Crusher", 0, 1670,  820, 1725,  860, 1696,  852, 1570,  720, 1760,  940,  60, 32, 6, WP_BEAM,          0},
+        // 5. S(2,1): wait/dodge left on block (1568..1632, y=896) while SpikeTrap slams down, then hop onto its safe top
+        {"S(2,1) Board Crusher",   0, 1670,  835, 1722,  858, 1696,  851, 1570,  720, 1760,  940,  60, 32, 6, WP_BOARD_CRUSHER, 0},
+        // 6a. Ride SpikeTrap elevator (alarm0=250, vspeed=-1) up to S(2,0) entrance (just below spikeDown 1722,523)
+        {"S(2,1)->S(2,0) Elev",    0,    0,    0,    0,  565,    0,    0,    0,    0,    0,    0, 220,  1, 4, WP_WAIT_ELEVATOR, 0},
+        // 6b. Ride & weave through the tiny spikeLeft/spikeRight chimney (1678..1690) up to y=345
+        {"S(2,0) Elev Top",        0, 1665,  300, 1740,  360, 1684,  343, 1630,  260, 1800,  580,  80, 48, 6, WP_BEAM,          0},
+        // 7a. S(2,0): hop across movingPlatform (1728,320) & spike balls to mid x=1900..1975
+        {"S(2,0) Mid",             0, 1900,  210, 1975,  330, 1935,  280, 1590,   10, 2050,  600, 100, 48, 6, WP_BEAM,          0},
+        // 7b. S(2,0) -> S(3,0): pass remaining spike balls through exit (2400, 288..320)
+        {"S(2,0) Spike Maze",      0, 2420,  260, 2520,  330, 2460,  300, 1850,   10, 2550,  600, 120, 48, 6, WP_BEAM,          0},
+        // 8a. S(3,0): go OVER block (2752..2784, y=256..352) via movingPlatform (2496,320) / (2592,192)
+        {"S(3,0) Over Wall",       0, 2790,  140, 2875,  230, 2816,  180, 2400,   10, 2900,  420, 120, 48, 6, WP_BEAM,          0},
+        // 8b. S(3,0): stay high over spikeUp (2880,256 / 2944,256) to land on block (3104..3232, y=320)
+        {"S(3,0) Tyson Doorway",   0, 3105,  220, 3195,  315, 3150,  280, 2760,   10, 3230,  380, 120, 48, 6, WP_BEAM,          0},
+        // 8c. S(3,0) -> Tyson Arena: walk right through open TysonDoor (3200,256) into Mike Tyson's arena
+        {"S(3,0) Pre-Tyson",       0, 3260,  240, 3420,  420, 3320,  310, 3080,  180, 3450,  520,  80, 32, 6, WP_BEAM,          0},
+        // 9. Mike Tyson Boss fight (handed off to BossRushBot)
+        {"Mike Tyson Defeated",    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 800,  1, 4, WP_BOSS_BOT,      ORB_TYSON},
+        // 10. Exit past destroyed right TysonDoor (3968, 256)
+        {"Tyson Exit",             0, 4015,  200, 4200,  430, 4080,  340, 3200,  100, 4250,  520,  60, 24, 6, WP_BEAM,          0},
+    };
+    static const int kNumWaypoints = int(sizeof(kWaypoints) / sizeof(kWaypoints[0]));
+
+    // Resume only matching leading prefix splits from out_tas_path
+    TasRunner tas;
+    tas.set_mode(TAS_MODE_STORY);
+    tas.set_difficulty(0);
+    int loop_start = 0;
+    {
+        TasRunner prev;
+        if (prev.load_file(out_tas_path) && prev.mode() == TAS_MODE_STORY && !prev.splits().empty()) {
+            size_t matched = 0;
+            while (matched < prev.splits().size() && int(matched) < kNumWaypoints &&
+                   prev.splits()[matched].name == kWaypoints[matched].split_name) {
+                ++matched;
+            }
+            if (matched > 0) {
+                uint32_t target_f = prev.splits()[matched - 1].frame;
+                prev.start_replay();
+                tas.start_record();
+                bool ok_res = true;
+                for (uint32_t f = 0; f < target_f; ++f) {
+                    uint32_t b = prev.next_replay_buttons();
+                    eng->step(b);
+                    tas.record_buttons(b);
+                    if (!eng->player().alive) {
+                        std::fprintf(stderr, "WARN: resume died at f=%u; restarting from scratch\n", unsigned(f));
+                        ok_res = false;
+                        break;
+                    }
+                    for (size_t si = 0; si < matched; ++si) {
+                        if (prev.splits()[si].frame == f + 1) {
+                            tas.add_split(prev.splits()[si].name);
+                        }
+                    }
+                }
+                if (ok_res) {
+                    loop_start = int(matched);
+                    std::printf("Resumed %u matching splits (%u frames) from %s; p=(%.0f,%.0f) dj=%d\n",
+                                unsigned(matched), unsigned(tas.total_frames()),
+                                out_tas_path.c_str(), eng->player().x, eng->player().y,
+                                eng->player().djump ? 1 : 0);
+                    std::fflush(stdout);
+                } else {
+                    eng->start_new_game(0);
+                    tas.start_record();
+                    loop_start = 0;
+                }
+            } else {
+                tas.start_record();
+            }
+        } else {
+            tas.start_record();
+        }
+    }
+    for (int i = loop_start; i < kNumWaypoints; ++i) {
+        const SolverWaypoint& wp = kWaypoints[i];
+        bool ok = false;
+        if (wp.kind == WP_BOSS_BOT) ok = solve_boss_with_bot(*eng, tas, wp);
+        else if (wp.kind == WP_WAIT_ELEVATOR) ok = solve_wait_elevator(*eng, tas, wp);
+        else ok = solve_waypoint_beam(*eng, tas, wp);
+        if (!ok) {
+            // Save partial script for easy debugging
+            tas.save_file(out_tas_path);
+            eng->shutdown();
+            return false;
+        }
+    }
+
+    float expected_x = eng->player().x;
+    float expected_y = eng->player().y;
+    uint32_t expected_frames = tas.total_frames();
+    eng->shutdown();
+
+    if (!tas.save_file(out_tas_path)) {
+        std::fprintf(stderr, "FAIL: could not save %s\n", out_tas_path.c_str());
+        return false;
+    }
+    std::printf("Saved %s (%u frames = %.1fs @ 50 FPS, %u segments, %u splits)\n",
+                out_tas_path.c_str(),
+                unsigned(expected_frames), float(expected_frames) / 50.0f,
+                unsigned(tas.segment_count()), unsigned(tas.splits().size()));
+
+    // Fresh-engine deterministic replay check
+    std::unique_ptr<GameEngine> replay(new GameEngine());
+    if (!replay->init(assets_root, /*skip_title=*/false)) {
+        std::fprintf(stderr, "FAIL: replay engine.init() failed\n");
+        return false;
+    }
+    if (!replay->start_tas_replay(out_tas_path)) {
+        std::fprintf(stderr, "FAIL: replay start_tas_replay(%s) failed\n", out_tas_path.c_str());
+        replay->shutdown();
+        return false;
+    }
+    if (replay->tas_mode() != TAS_MODE_STORY) {
+        std::fprintf(stderr, "FAIL: replay mode mismatch (expected STORY)\n");
+        replay->shutdown();
+        return false;
+    }
+    uint32_t total = replay->tas_total_frames();
+    for (uint32_t f = 0; f < total; ++f) {
+        replay->step(0);
+    }
+    bool exact_pos = (std::fabs(replay->player().x - expected_x) < 0.01f &&
+                      std::fabs(replay->player().y - expected_y) < 0.01f);
+    if (replay->deaths() != 0 || !(replay->boss_orbs() & ORB_TYSON) || !exact_pos) {
+        std::fprintf(stderr,
+                     "FAIL: Story TAS replay desynced (deaths=%d orbs=0x%02x got=(%.2f,%.2f) exp=(%.2f,%.2f))\n",
+                     replay->deaths(), unsigned(replay->boss_orbs()),
+                     replay->player().x, replay->player().y, expected_x, expected_y);
+        replay->shutdown();
+        return false;
+    }
+    std::printf("PASS: Deterministic Story TAS replay matched identically (%u frames, deaths=0, orbs=0x%02x, p=(%.1f,%.1f))\n",
+                unsigned(total), unsigned(replay->boss_orbs()),
+                replay->player().x, replay->player().y);
+    replay->shutdown();
+    return true;
+}
+
+} // namespace iwbtgr

@@ -648,10 +648,11 @@ def parse_gml_creation_code(path: Path, inst_x: float = 0.0, inst_y: float = 0.0
         if m:
             str_props[key] = m.group(1)
 
+    unquoted = re.sub(r'"[^"]*"', '""', clean, flags=re.DOTALL)
     for key in ("image_xscale", "image_yscale", "image_angle", "depth", "visible", "hspeed", "vspeed",
                 "warpX", "warpY", "warpXhoff", "warpYvoff", "my_id", "noFirst", "nonstick",
                 "rotato", "lase", "length", "delay"):
-        m = re.search(rf'\b{key}\s*=\s*([-+0-9./* ()]+)', clean)
+        m = re.search(rf'\b{key}\s*=\s*([-+0-9./* ()]+)', unquoted)
         if m:
             val_s = m.group(1).strip().rstrip(";")
             if val_s == "false":

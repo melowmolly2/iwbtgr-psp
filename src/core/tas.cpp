@@ -57,6 +57,9 @@ bool TasRunner::load_file(const std::string& path) {
 
     std::string text(raw.begin(), raw.end());
     std::vector<TasSegment> parsed;
+    std::vector<TasSplit> parsed_splits;
+    TasMode parsed_mode = TAS_MODE_BOSS_RUSH;
+    int parsed_diff = 0;
     uint32_t total = 0;
 
     size_t pos = 0;
@@ -73,7 +76,31 @@ bool TasRunner::load_file(const std::string& path) {
         }
         pos = (nl < text.size()) ? (nl + 1) : text.size();
 
-        if (start >= end || text[start] == '#') continue;
+        if (start >= end) continue;
+        if (text[start] == '#') {
+            std::string comment = text.substr(start + 1, end - (start + 1));
+            size_t cs = 0;
+            while (cs < comment.size() && (comment[cs] == ' ' || comment[cs] == '\t')) ++cs;
+            comment = comment.substr(cs);
+            if (comment.compare(0, 5, "mode:") == 0) {
+                std::string val = comment.substr(5);
+                size_t vs = 0;
+                while (vs < val.size() && (val[vs] == ' ' || val[vs] == '\t')) ++vs;
+                val = val.substr(vs);
+                if (val == "story") parsed_mode = TAS_MODE_STORY;
+                else parsed_mode = TAS_MODE_BOSS_RUSH;
+            } else if (comment.compare(0, 5, "diff:") == 0) {
+                int d = std::atoi(comment.c_str() + 5);
+                if (d >= 0 && d <= 2) parsed_diff = d;
+            } else if (comment.compare(0, 6, "split:") == 0) {
+                std::string sname = comment.substr(6);
+                size_t ss = 0;
+                while (ss < sname.size() && (sname[ss] == ' ' || sname[ss] == '\t')) ++ss;
+                sname = sname.substr(ss);
+                if (!sname.empty()) parsed_splits.push_back({total, sname});
+            }
+            continue;
+        }
 
         char* num_end = nullptr;
         const char* line_ptr = text.c_str() + start;
@@ -102,6 +129,9 @@ bool TasRunner::load_file(const std::string& path) {
     }
 
     segments_.swap(parsed);
+    splits_.swap(parsed_splits);
+    mode_ = parsed_mode;
+    difficulty_ = parsed_diff;
     total_frames_ = total;
     seg_idx_ = 0;
     seg_rem_ = 0;
@@ -113,17 +143,56 @@ bool TasRunner::load_file(const std::string& path) {
 
 bool TasRunner::save_file(const std::string& path) const {
     std::string out;
-    out.reserve(segments_.size() * 16 + 128);
+    out.reserve(segments_.size() * 16 + splits_.size() * 24 + 192);
     out.append("# IWBTGR-PSP TAS input script (RLE format)\n");
-    out.append("# <frames> <L R U D J S K T P A | .>\n");
+    out.append("# mode: ");
+    out.append((mode_ == TAS_MODE_STORY) ? "story\n" : "boss_rush\n");
     char numbuf[32];
+    std::snprintf(numbuf, sizeof(numbuf), "# diff: %d\n", difficulty_);
+    out.append(numbuf);
+    out.append("# <frames> <L R U D J S K T P A | .>\n");
+
+    uint32_t cum = 0;
+    size_t sp_i = 0;
     for (size_t i = 0; i < segments_.size(); ++i) {
+        while (sp_i < splits_.size() && splits_[sp_i].frame <= cum) {
+            out.append("# split: ");
+            out.append(splits_[sp_i].name);
+            out.push_back('\n');
+            ++sp_i;
+        }
         std::snprintf(numbuf, sizeof(numbuf), "%u ", unsigned(segments_[i].count));
         out.append(numbuf);
         append_buttons_str(out, segments_[i].buttons);
         out.push_back('\n');
+        cum += segments_[i].count;
+    }
+    while (sp_i < splits_.size()) {
+        out.append("# split: ");
+        out.append(splits_[sp_i].name);
+        out.push_back('\n');
+        ++sp_i;
     }
     return plat_write_file(path, out.data(), out.size());
+}
+
+void TasRunner::add_split(const std::string& name) {
+    if (name.empty()) return;
+    splits_.push_back({cur_frame_, name});
+}
+
+int TasRunner::current_split_index() const {
+    int idx = -1;
+    for (size_t i = 0; i < splits_.size(); ++i) {
+        if (splits_[i].frame <= cur_frame_) idx = int(i);
+        else break;
+    }
+    return idx;
+}
+
+const char* TasRunner::current_split_name() const {
+    int idx = current_split_index();
+    return (idx >= 0) ? splits_[size_t(idx)].name.c_str() : "";
 }
 
 void TasRunner::start_replay() {
@@ -141,6 +210,7 @@ void TasRunner::start_replay() {
 
 void TasRunner::start_record() {
     segments_.clear();
+    splits_.clear();
     replaying_ = false;
     recording_ = true;
     seg_idx_ = 0;

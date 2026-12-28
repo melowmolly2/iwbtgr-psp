@@ -130,6 +130,52 @@ struct RenderItem {
 class GameEngine {
     friend class BossRushBot;
 public:
+    static const int MAX_BULLETS = 8;
+    static const int MAX_ENEMY_BULLETS = 32;
+    static const int MAX_PARTICLES = 280;
+
+    struct GameSnapshot {
+        int current_room_id;
+        int warp_cooldown;
+        std::vector<RuntimeInstance> instances;
+        std::vector<RuntimeInstance> pending_spawns;
+        uint32_t next_spawn_hex;
+        std::vector<bool> tile_alive;
+        size_t instances_count;
+
+        PlayerState player;
+        float spawn_x, spawn_y;
+        float cam_x, cam_y;
+
+        BulletEntity bullets[MAX_BULLETS];
+        EnemyBullet enemy_bullets[MAX_ENEMY_BULLETS];
+        ParticleEntity particles[MAX_PARTICLES];
+        int particle_cursor;
+
+        bool blood_emitting;
+        int blood_emit_timer;
+        float blood_emit_x, blood_emit_y;
+
+        bool game_over_active;
+        int game_over_timer;
+        int deaths;
+        uint32_t ticks;
+        uint16_t boss_orbs;
+        bool boss_rush_mode;
+        bool room_changed;
+
+        uint32_t buttons, prev_buttons, pressed, released;
+        int banner_timer;
+        int saved_toast_timer;
+        int error_trap_timer;
+        uint32_t rng_state;
+        int total_frames;
+        BossRushBot bot;
+    };
+
+    GameSnapshot capture_snapshot() const;
+    void restore_snapshot(const GameSnapshot& snap);
+
     bool init(const std::string& assets_root, bool skip_title = false);
     void shutdown();
 
@@ -165,6 +211,11 @@ public:
     void start_bot_boss_rush();
     void set_bot_enabled(bool on);
     bool bot_enabled() const { return bot_enabled_; }
+    uint32_t ticks() const { return ticks_; }
+    uint32_t total_frames() const { return uint32_t(total_frames_); }
+    const BossRushBot& bot() const { return bot_; }
+    uint32_t compute_bot_buttons() { return bot_.compute_buttons(*this); }
+
     bool start_tas_replay(const std::string& path);
     void start_tas_record();
     bool save_tas_record(const std::string& path) const;
@@ -173,6 +224,7 @@ public:
     bool tas_recording() const { return tas_.is_recording(); }
     uint32_t tas_current_frame() const { return tas_.current_frame(); }
     uint32_t tas_total_frames() const { return tas_.total_frames(); }
+    TasMode tas_mode() const { return tas_.mode(); }
     bool boss_rush_mode() const { return boss_rush_mode_; }
     void load_from_save();
     void restart_from_save();
@@ -299,9 +351,6 @@ private:
     float cam_x_ = 0.0f;
     float cam_y_ = 0.0f;
 
-    static const int MAX_BULLETS = 8;
-    static const int MAX_ENEMY_BULLETS = 32;
-    static const int MAX_PARTICLES = 280;
     BulletEntity bullets_[MAX_BULLETS];
     EnemyBullet enemy_bullets_[MAX_ENEMY_BULLETS];
     ParticleEntity particles_[MAX_PARTICLES];
@@ -327,7 +376,10 @@ private:
     TasRunner tas_;
     bool bot_enabled_ = false;
     std::string tas_replay_path_;
+    std::string story_tas_path_;
     bool has_replay_tas_ = false;
+    bool has_story_tas_ = false;
+    int last_split_idx_ = -1;
     uint32_t rng_state_ = 0x12345678u;
     int total_frames_ = 0;
 };
