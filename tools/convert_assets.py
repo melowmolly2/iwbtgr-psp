@@ -144,6 +144,41 @@ OBJ_TYPE_MAP = {
     "CreditsSkybox": 143,
     "MommyThinker": 144,
     "Dragon": 145,
+    "yellowallL": 109,
+    "yellowallR": 110,
+    "FallingFort": 146,
+    "LongForm": 147,
+    "AscentPlatform": 148,
+    "ShootyBarrier": 149,
+    "TourianBarrier": 150,
+    "BlownEntrance": 151,
+    "WallCrack": 152,
+    "FallingCave": 153,
+    "FallingBlockTrap": 154,
+    "FactoryYokuController": 155,
+    "FactorySpinner1": 156,
+    "FactorySpinner2": 157,
+    "QuickLaser": 158,
+    "QuickLaserTimer": 159,
+    "DumbBugz": 160,
+    "BIRD": 161,
+    "HoverGunner": 162,
+    "SniperJohn": 163,
+    "Lonk": 164,
+    "Witch": 165,
+    "Grabby": 166,
+    "FireChalice": 167,
+    "CatThing": 168,
+    "Higger": 169,
+    "RoadMoon": 170,
+    "Samus": 171,
+    "OrbMother": 172,
+    "OrbBirdo": 173,
+    "FireSometimesUpside": 174,
+    "ErrorTrap": 175,
+    "BowserFireClassic": 176,
+    "FallingCeilingSwitch": 177,
+    "FallingCeilingSpike": 178,
 }
 
 # Must match src/core/types.h
@@ -175,6 +210,18 @@ TRIG_DESTROY_TARGET      = 13
 TRIG_SET_HSPEED          = 14
 TRIG_CYCLE_SPIKE_SPEED   = 15
 TRIG_FRUIT_AT_TRIG_VSPEED = 16
+TRIG_ACTIVATE_BY_TYPE    = 17
+TRIG_USER0_BY_TYPE       = 18
+TRIG_USER0_OVERLAP_BY_TYPE = 19
+TRIG_ACTIVATE_OVERLAP_BY_TYPE = 20
+TRIG_SNIFIT_SET_PARAM    = 21
+TRIG_WARP_IF_ORB         = 22
+TRIG_DESTROY_BY_TYPE     = 23
+TRIG_FACTORY_YOKU_SPEED  = 24
+TRIG_DESTROY_LONGFORM_NEGX = 25
+TRIG_MEGAMAN_SEAL_LASER  = 26
+TRIG_SPAWN_KRAIDGIEF     = 27
+TRIG_SPAWN_AT_PACKED_XY  = 28
 
 ROOMS_TO_CONVERT = [
     "rGuy1",
@@ -312,6 +359,12 @@ EXPLICIT_SPRITES = [
     "sprBlockWana",
     "sprWater",
     "sprSoftlock",
+    "sprDumbBugz",
+    "sprBIRD",
+    "sprTurret",
+    "sprError",
+    "sprQuickLaser",
+    "sprFireMarker",
 ]
 
 CORE_OBJECTS = [
@@ -550,7 +603,23 @@ class ShelfPacker:
         return sheet.crop((0, 0, next_pow2_clamped(max_x), next_pow2_clamped(max_y)))
 
 
-def parse_gml_creation_code(path: Path) -> Tuple[dict, List[Tuple[int, int, int, float]]]:
+def resolve_source_dir(explicit: Optional[str] = None) -> Path:
+    candidates: List[Path] = []
+    if explicit:
+        candidates.append(Path(explicit))
+    env_dir = os.environ.get("IWBTGR_SOURCE_DIR", "").strip()
+    if env_dir:
+        candidates.append(Path(env_dir))
+    candidates.append(PROJECT_DIR.parent / "IWBGTR 1.5.3. source")
+    candidates.append(PROJECT_DIR.parent / "IWBTGR Source 1.5.3 (1)" / "IWBGTR 1.5.3. source")
+    candidates.extend(sorted(PROJECT_DIR.parent.glob("*IWBTGR*Source*/IWBGTR 1.5.3. source")))
+    for cand in candidates:
+        if cand.exists() and (cand / "rooms").exists() and (cand / "objects").exists():
+            return cand.resolve()
+    return candidates[0] if candidates else (PROJECT_DIR.parent / "IWBGTR 1.5.3. source")
+
+
+def parse_gml_creation_code(path: Path, inst_x: float = 0.0, inst_y: float = 0.0) -> Tuple[dict, List[Tuple[int, int, int, float]]]:
     """
     Parse an instance's <hex>.gml file.
     Returns (props_dict, actions_list) where each action is (mode, op, target_hex, value).
@@ -579,9 +648,9 @@ def parse_gml_creation_code(path: Path) -> Tuple[dict, List[Tuple[int, int, int,
         if m:
             str_props[key] = m.group(1)
 
-    for key in ("image_xscale", "image_yscale", "depth", "visible", "hspeed", "vspeed",
+    for key in ("image_xscale", "image_yscale", "image_angle", "depth", "visible", "hspeed", "vspeed",
                 "warpX", "warpY", "warpXhoff", "warpYvoff", "my_id", "noFirst", "nonstick",
-                "rotato", "lase"):
+                "rotato", "lase", "length", "delay"):
         m = re.search(rf'\b{key}\s*=\s*([-+0-9./* ()]+)', clean)
         if m:
             val_s = m.group(1).strip().rstrip(";")
@@ -594,6 +663,14 @@ def parse_gml_creation_code(path: Path) -> Tuple[dict, List[Tuple[int, int, int,
                     props[key] = eval_num(val_s)
                 except ValueError:
                     pass
+    if "c" not in str_props:
+        m_c = re.search(r'\bc\s*=\s*([-+0-9./* ()]+)', clean)
+        if m_c:
+            val_s = m_c.group(1).strip().rstrip(";")
+            try:
+                props["c_num"] = eval_num(val_s)
+            except ValueError:
+                pass
     for key in ("visible", "nonstick"):
         m = re.search(rf'\b{key}\s*=\s*(true|false)', clean)
         if m:
@@ -626,6 +703,12 @@ def parse_gml_creation_code(path: Path) -> Tuple[dict, List[Tuple[int, int, int,
         props["str"] = str_props["str"]
 
     default_target = int(props.get("trigger_target_hex", 0))
+    target_name = props.get("trigger_target_name", "")
+
+    def eval_xy_expr(expr: str) -> float:
+        s = re.sub(r'\bx\b', f"({inst_x})", expr.strip())
+        s = re.sub(r'\by\b', f"({inst_y})", s)
+        return eval_num(s)
 
     for mode_key, mode_id in (("o", 0), ("t", 1), ("c", 2)):
         body = str_props.get(mode_key, "").strip()
@@ -641,6 +724,59 @@ def parse_gml_creation_code(path: Path) -> Tuple[dict, List[Tuple[int, int, int,
             spike_hex = int(m_fr.group(1), 16)
             barrier_hex = int(m_fr.group(2), 16)
             actions.append((mode_id, TRIG_FIRST_ROOM_TRAP, spike_hex, float(barrier_hex)))
+            continue
+
+        # Megaman QuickLaser seal trigger
+        if "QuickLaserTimer.active=0" in body or "QuickLaserTimer.active = 0" in body:
+            actions.append((mode_id, TRIG_MEGAMAN_SEAL_LASER, 0, 0.0))
+            continue
+
+        # rGuyRoad dragon-orb gate warp trigger
+        if "savedata('orb_dragon')" in body or 'savedata("orb_dragon")' in body:
+            m_go = re.search(r'room_goto\s*\(\s*([A-Za-z0-9_]+)\s*\)', body)
+            if m_go and m_go.group(1) in ROOM_ID_MAP:
+                actions.append((mode_id, TRIG_WARP_IF_ORB, 1 << 6, float(ROOM_ID_MAP[m_go.group(1)])))
+                continue
+
+        # rKraidgiefBoss dynamic Kraidgief spawn trigger
+        if re.search(r'instance_create\s*\(\s*128\s*,\s*896\s*,\s*Kraidgief\s*\)', body):
+            actions.append((mode_id, TRIG_SPAWN_KRAIDGIEF, 0, 0.0))
+            continue
+
+        # rFactoryOutskirts FactoryYokuController speed changes
+        m_fys = re.search(r'FactoryYokuController\.blk_spd\s*=\s*([-+0-9./* ()]+)', body)
+        if m_fys:
+            actions.append((mode_id, TRIG_FACTORY_YOKU_SPEED, 0, eval_num(m_fys.group(1))))
+            continue
+
+        # rFactoryOutskirts FactoryYoku teardown
+        if "with (FactoryYoku) instance_destroy()" in body:
+            actions.append((mode_id, TRIG_DESTROY_BY_TYPE, OBJ_TYPE_MAP["FactoryYoku"], 0.0))
+            actions.append((mode_id, TRIG_DESTROY_BY_TYPE, OBJ_TYPE_MAP["FactoryYokuController"], 0.0))
+            continue
+
+        # rKraidgiefLair FallingCave overlap activation
+        if "with (FallingCave)" in body and "place_meeting" in body:
+            actions.append((mode_id, TRIG_ACTIVATE_OVERLAP_BY_TYPE, OBJ_TYPE_MAP["FallingCave"], 1.0))
+            continue
+
+        # rMetroid RevealingSpikesUp overlap event_user(0)
+        if "with (RevealingSpikesUp)" in body and "event_user(0)" in body:
+            actions.append((mode_id, TRIG_USER0_OVERLAP_BY_TYPE, OBJ_TYPE_MAP["RevealingSpikesUp"], 0.0))
+            continue
+
+        # rGuy1 SnifitCannon param triggers
+        if target_name == "SnifitCannon":
+            if re.search(r'\blase\s*=\s*1\b', body):
+                actions.append((mode_id, TRIG_SNIFIT_SET_PARAM, 0, 2.0))
+                continue
+            if re.search(r'\brotato\s*=\s*1\b', body):
+                actions.append((mode_id, TRIG_SNIFIT_SET_PARAM, 0, 1.0))
+                continue
+
+        # rGuyTower LongForm off-screen cleanup
+        if target_name == "LongForm" and "if (x<0) instance_destroy()" in body:
+            actions.append((mode_id, TRIG_DESTROY_LONGFORM_NEGX, 0, 0.0))
             continue
 
         # if (y<608 && vspeed<=0) {vspeed=36 ...}
@@ -660,8 +796,8 @@ def parse_gml_creation_code(path: Path) -> Tuple[dict, List[Tuple[int, int, int,
             actions.append((mode_id, TRIG_FIRE_USER0, int(m_eu.group(1), 16), 0.0))
             matched_any = True
 
-        # with (rXXX_XXXX) instance_destroy()
-        for m_des in re.finditer(r'with\s*\(r[A-Za-z0-9]+_([0-9A-Fa-f]+)\)\s*instance_destroy\(\)', body):
+        # with (rXXX_XXXX) instance_destroy()  (also supports braced blocks)
+        for m_des in re.finditer(r'with\s*\(r[A-Za-z0-9]+_([0-9A-Fa-f]+)\)\s*(?:\{[^}]*)?instance_destroy\(\)', body, re.DOTALL):
             actions.append((mode_id, TRIG_DESTROY_TARGET, int(m_des.group(1), 16), 0.0))
             matched_any = True
 
@@ -684,7 +820,7 @@ def parse_gml_creation_code(path: Path) -> Tuple[dict, List[Tuple[int, int, int,
         if matched_any:
             continue
 
-        if props.get("trigger_target_name") == "instance_place_fruit":
+        if target_name == "instance_place_fruit":
             m_vs = re.search(r'\bvspeed\s*=\s*([A-Za-z0-9_()+\-.]+)', body)
             if m_vs:
                 actions.append((mode_id, TRIG_FRUIT_AT_TRIG_VSPEED, 0, eval_num(m_vs.group(1))))
@@ -704,7 +840,32 @@ def parse_gml_creation_code(path: Path) -> Tuple[dict, List[Tuple[int, int, int,
             actions.append((mode_id, TRIG_PLAYER_FIRE, 0xFFFFFFFF, 2.0))
         elif "image_index=image_number-1" in body:
             actions.append((mode_id, TRIG_SET_IMAGE_LAST, default_target, 0.0))
+        elif target_name in OBJ_TYPE_MAP and "event_user(0)" in body:
+            actions.append((mode_id, TRIG_USER0_BY_TYPE, OBJ_TYPE_MAP[target_name], 0.0))
+        elif target_name in OBJ_TYPE_MAP and re.search(r'\bspd\s*=\s*([A-Za-z0-9_()+\-.]+)', body):
+            m_spd = re.search(r'\bspd\s*=\s*([A-Za-z0-9_()+\-.]+)', body)
+            actions.append((mode_id, TRIG_ACTIVATE_BY_TYPE, OBJ_TYPE_MAP[target_name], eval_num(m_spd.group(1))))
+        elif target_name in OBJ_TYPE_MAP and re.search(r'\bgo\s*=\s*1\b', body):
+            actions.append((mode_id, TRIG_ACTIVATE_BY_TYPE, OBJ_TYPE_MAP[target_name], 1.0))
         else:
+            # General instance_create(expr_x, expr_y, ObjName) spawners (may appear multiple times)
+            spawn_matches = list(re.finditer(r'instance_create\s*\(([^,]+),([^,]+),\s*([A-Za-z0-9_]+)\s*\)', body))
+            spawned_any = False
+            for m_sp in spawn_matches:
+                obj_cls = m_sp.group(3)
+                if obj_cls not in OBJ_TYPE_MAP:
+                    continue
+                try:
+                    sx = max(0, min(65535, int(round(eval_xy_expr(m_sp.group(1))))))
+                    sy = max(0, min(65535, int(round(eval_xy_expr(m_sp.group(2))))))
+                except ValueError:
+                    continue
+                packed = (sx << 16) | sy
+                actions.append((mode_id, TRIG_SPAWN_AT_PACKED_XY, packed, float(OBJ_TYPE_MAP[obj_cls])))
+                spawned_any = True
+            if spawned_any:
+                continue
+
             m_vis = re.search(r'\bvisible\s*=\s*1', body)
             m_vs = re.search(r'\bvspeed\s*=\s*([A-Za-z0-9_()+\-.]+)', body)
             if m_vis and m_vs:
@@ -1032,11 +1193,14 @@ def convert_all_rooms():
             trig_target = 0
 
             gml_path = rdir / f"{inst['hex_str']}.gml"
-            props, actions = parse_gml_creation_code(gml_path)
+            props, actions = parse_gml_creation_code(gml_path, inst["x"], inst["y"])
+            inst_angle = inst["angle"]
             if "image_xscale" in props:
                 xs = props["image_xscale"]
             if "image_yscale" in props:
                 ys = props["image_yscale"]
+            if "image_angle" in props:
+                inst_angle = props["image_angle"]
             if "depth" in props:
                 depth = int(props["depth"])
             if "visible" in props:
@@ -1060,7 +1224,14 @@ def convert_all_rooms():
                 warp_xhoff = props["warpXhoff"]
             if "warpYvoff" in props:
                 warp_yvoff = props["warpYvoff"]
-            if "my_id" in props:
+            if oname == "QuickLaser":
+                if "c_num" in props:
+                    param_i = int(props["c_num"])
+                if "length" in props:
+                    warp_x = props["length"]
+                if "delay" in props:
+                    warp_y = props["delay"]
+            elif "my_id" in props:
                 param_i = int(props["my_id"])
             elif "noFirst" in props:
                 param_i = int(props["noFirst"])
@@ -1080,6 +1251,9 @@ def convert_all_rooms():
                 if trig_target != 0:
                     out_actions.append((1, TRIG_SET_ACTIVE, trig_target, 1.0))
                     act_count = 1
+                elif props.get("trigger_target_name", "") in OBJ_TYPE_MAP:
+                    out_actions.append((1, TRIG_ACTIVATE_BY_TYPE, OBJ_TYPE_MAP[props["trigger_target_name"]], 1.0))
+                    act_count = 1
                 else:
                     unparsed_triggers += 1
 
@@ -1091,7 +1265,7 @@ def convert_all_rooms():
                 msk_id,
                 max(-32767, min(32767, depth)),
                 flags,
-                inst["x"], inst["y"], xs, ys, inst["angle"], hs, vs,
+                inst["x"], inst["y"], xs, ys, inst_angle, hs, vs,
                 warp_room, param_i,
                 warp_x, warp_y, warp_xhoff, warp_yvoff,
                 trig_target,
@@ -1157,6 +1331,14 @@ def convert_all_rooms():
 
 
 def main():
+    global SOURCE_DIR
+    explicit_source = None
+    args = sys.argv[1:]
+    for idx, arg in enumerate(args):
+        if arg == "--source" and idx + 1 < len(args):
+            explicit_source = args[idx + 1]
+    SOURCE_DIR = resolve_source_dir(explicit_source)
+    print(f"Using GM8.2 source directory: {SOURCE_DIR}")
     convert_all_rooms()
 
 

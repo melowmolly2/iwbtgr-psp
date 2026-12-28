@@ -349,6 +349,93 @@ static int run_headless_test(const std::string& assets_root) {
     engine.set_boss_orbs_for_test(0);
     std::printf("PASS: EntranceTele orb gate verified (locked=-1, unlocked=9)\n");
 
+    // Milestone 6: verify newly mapped objects & parsed triggers
+    // 1. yellowallL in rGuyRoad (room 9) maps to OBJ_WALLJUMP_L and engages Kid wall-slide
+    engine.change_room(9, true, 3909.0f, true, 428.0f, 0.0f, 0.0f, false);
+    const RuntimeInstance* yl = engine.find_instance_by_hex(0x000DE5DAu);
+    if (!yl || yl->obj_type != OBJ_WALLJUMP_L) {
+        std::fprintf(stderr, "FAIL: yellowallL 0x000DE5DA missing or wrong obj_type (%d)\n",
+                     yl ? int(yl->obj_type) : -1);
+        return 1;
+    }
+    engine.set_player_pos_for_test(3909.0f, 428.0f);
+    engine.step(0);
+    if (!engine.player().hang) {
+        std::fprintf(stderr, "FAIL: yellowallL did not engage Kid wall-slide (hang=%d, p=(%.1f,%.1f))\n",
+                     engine.player().hang ? 1 : 0, engine.player().x, engine.player().y);
+        return 1;
+    }
+    std::printf("PASS: yellowallL wall-slide engaged (0x000DE5DA, type=%d)\n", int(yl->obj_type));
+
+    // 2. ShootyBarrier in rMetroid (room 5) shatters after 20 bullet hits (4 frames / 0.2 per hit, dmg=1)
+    engine.change_room(5, true, 1310.0f, true, 1504.0f, 0.0f, 0.0f, false);
+    const RuntimeInstance* sb = engine.find_instance_by_hex(0x0035A517u);
+    if (!sb || !sb->exists || sb->obj_type != OBJ_SHOOTY_BARRIER) {
+        std::fprintf(stderr, "FAIL: ShootyBarrier 0x0035A517 missing in rMetroid\n");
+        return 1;
+    }
+    for (int shot = 0; shot < 22 && sb->exists; ++shot) {
+        engine.set_player_pos_for_test(1310.0f, 1504.0f);
+        engine.step(BTN_RIGHT);
+        engine.step(BTN_SHOOT);
+        for (int wf = 0; wf < 5; ++wf) {
+            engine.set_player_pos_for_test(1310.0f, 1504.0f);
+            engine.step(0);
+        }
+    }
+    if (sb->exists) {
+        std::fprintf(stderr, "FAIL: ShootyBarrier 0x0035A517 did not shatter after bullets (img=%.2f)\n",
+                     sb->image_index);
+        return 1;
+    }
+    std::printf("PASS: ShootyBarrier shattered cleanly after bullet hits\n");
+
+    // 3. BlownEntrance in rMegaman (room 1) absent without ORB_MOTHER, present with ORB_MOTHER
+    engine.set_boss_orbs_for_test(0);
+    engine.change_room(1, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    const RuntimeInstance* be_absent = engine.find_instance_by_hex(0x00163C00u);
+    if (!be_absent || be_absent->exists) {
+        std::fprintf(stderr, "FAIL: BlownEntrance 0x00163C00 should be absent without ORB_MOTHER\n");
+        return 1;
+    }
+    engine.set_boss_orbs_for_test(ORB_MOTHER);
+    engine.change_room(0, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    engine.change_room(1, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    const RuntimeInstance* be_present = engine.find_instance_by_hex(0x00163C00u);
+    if (!be_present || !be_present->exists) {
+        std::fprintf(stderr, "FAIL: BlownEntrance 0x00163C00 should be present with ORB_MOTHER\n");
+        return 1;
+    }
+    engine.set_boss_orbs_for_test(0);
+    std::printf("PASS: BlownEntrance orb-gated presence verified\n");
+
+    // 4. AscentPlatform in rGuyTower (room 17) activates and moves upward when Kid stands on it
+    engine.change_room(17, true, 200.0f, true, 2966.0f, 0.0f, 0.0f, false);
+    const RuntimeInstance* ap = engine.find_instance_by_hex(0x00105340u);
+    if (!ap || ap->obj_type != OBJ_ASCENT_PLATFORM) {
+        std::fprintf(stderr, "FAIL: AscentPlatform 0x00105340 missing in rGuyTower\n");
+        return 1;
+    }
+    for (int f = 0; f < 10; ++f) engine.step(0);
+    if (!ap->active || ap->vspeed >= 0.0f) {
+        std::fprintf(stderr, "FAIL: AscentPlatform did not activate upward (active=%d, vspeed=%.2f, p=(%.1f,%.1f))\n",
+                     ap->active ? 1 : 0, ap->vspeed, engine.player().x, engine.player().y);
+        return 1;
+    }
+    std::printf("PASS: AscentPlatform activated upward (vspeed=%.2f)\n", ap->vspeed);
+
+    // 5. rGuyRoad warp trigger 0x002F5B89 transitions to rGuyFortress1 (14) with ORB_DRAGON
+    engine.set_boss_orbs_for_test(ORB_DRAGON);
+    engine.change_room(9, true, 22856.0f, true, 300.0f, 0.0f, 0.0f, false);
+    engine.step(0);
+    if (engine.current_room_id() != 14) {
+        std::fprintf(stderr, "FAIL: rGuyRoad trigger 0x002F5B89 did not warp to rGuyFortress1 with ORB_DRAGON (room=%d)\n",
+                     engine.current_room_id());
+        return 1;
+    }
+    engine.set_boss_orbs_for_test(0);
+    std::printf("PASS: rGuyRoad dragon-orb trigger warped to rGuyFortress1 (room 14)\n");
+
     float peak_mb = float(engine.assets().peak_tex_ram_bytes()) / (1024.0f * 1024.0f);
     std::printf("PASS: Peak streamed texture RAM across all 22 rooms = %.2f MB (PSP-1000 friendly: %s)\n",
                 peak_mb, (peak_mb < 16.0f) ? "YES" : "NO");
@@ -364,7 +451,7 @@ static int run_headless_test(const std::string& assets_root) {
     plat_save_screenshot("screenshot_title.bmp");
     engine.shutdown();
 
-    std::printf("=== ALL MILESTONE 5 CHECKS PASSED ===\n");
+    std::printf("=== ALL MILESTONE 5 & 6 CHECKS PASSED ===\n");
     return 0;
 }
 #endif

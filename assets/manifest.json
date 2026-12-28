@@ -117,8 +117,8 @@
       "tex_h": 512,
       "src_w": 512,
       "src_h": 512,
-      "format": "T8_CLUT",
-      "bytes": 263200
+      "format": "RGBA8888",
+      "bytes": 1048608
     },
     {
       "id": 12,
@@ -127,8 +127,8 @@
       "tex_h": 512,
       "src_w": 512,
       "src_h": 512,
-      "format": "T8_CLUT",
-      "bytes": 263200
+      "format": "RGBA8888",
+      "bytes": 1048608
     },
     {
       "id": 13,
@@ -137,8 +137,8 @@
       "tex_h": 512,
       "src_w": 512,
       "src_h": 512,
-      "format": "RGBA8888",
-      "bytes": 1048608
+      "format": "T8_CLUT",
+      "bytes": 263200
     },
     {
       "id": 14,
@@ -167,8 +167,8 @@
       "tex_h": 512,
       "src_w": 512,
       "src_h": 512,
-      "format": "T8_CLUT",
-      "bytes": 263200
+      "format": "RGBA8888",
+      "bytes": 1048608
     },
     {
       "id": 17,
@@ -177,8 +177,8 @@
       "tex_h": 512,
       "src_w": 512,
       "src_h": 512,
-      "format": "RGBA8888",
-      "bytes": 1048608
+      "format": "T8_CLUT",
+      "bytes": 263200
     },
     {
       "id": 18,
@@ -207,8 +207,8 @@
       "tex_h": 512,
       "src_w": 512,
       "src_h": 512,
-      "format": "RGBA8888",
-      "bytes": 1048608
+      "format": "T8_CLUT",
+      "bytes": 263200
     },
     {
       "id": 21,
@@ -217,8 +217,8 @@
       "tex_h": 512,
       "src_w": 512,
       "src_h": 512,
-      "format": "T8_CLUT",
-      "bytes": 263200
+      "format": "RGBA8888",
+      "bytes": 1048608
     },
     {
       "id": 22,
@@ -242,6 +242,46 @@
     },
     {
       "id": 24,
+      "path": "textures/spr_sheet_24.ptex",
+      "tex_w": 512,
+      "tex_h": 512,
+      "src_w": 512,
+      "src_h": 512,
+      "format": "T8_CLUT",
+      "bytes": 263200
+    },
+    {
+      "id": 25,
+      "path": "textures/spr_sheet_25.ptex",
+      "tex_w": 512,
+      "tex_h": 512,
+      "src_w": 512,
+      "src_h": 512,
+      "format": "T8_CLUT",
+      "bytes": 263200
+    },
+    {
+      "id": 26,
+      "path": "textures/spr_sheet_26.ptex",
+      "tex_w": 512,
+      "tex_h": 512,
+      "src_w": 512,
+      "src_h": 512,
+      "format": "T8_CLUT",
+      "bytes": 263200
+    },
+    {
+      "id": 27,
+      "path": "textures/spr_sheet_27.ptex",
+      "tex_w": 512,
+      "tex_h": 512,
+      "src_w": 512,
+      "src_h": 512,
+      "format": "T8_CLUT",
+      "bytes": 263200
+    },
+    {
+      "id": 28,
       "path": "textures/spr_sprAscentPlatform_0.ptex",
       "tex_w": 512,
       "tex_h": 16,
@@ -251,7 +291,7 @@
       "bytes": 9248
     },
     {
-      "id": 25,
+      "id": 29,
       "path": "textures/spr_sprGameOver_0.ptex",
       "tex_w": 512,
       "tex_h": 128,
@@ -261,7 +301,7 @@
       "bytes": 66592
     },
     {
-      "id": 26,
+      "id": 30,
       "path": "textures/spr_sprGuyDarkness_0.ptex",
       "tex_w": 512,
       "tex_h": 512,
@@ -271,7 +311,7 @@
       "bytes": 263200
     },
     {
-      "id": 27,
+      "id": 31,
       "path": "textures/bg_bgBigBlackBroccoli_q0_0.ptex",
       "tex_w": 512,
       "tex_h": 512,
@@ -281,7 +321,7 @@
       "bytes": 263200
     },
     {
-      "id": 28,
+      "id": 32,
       "path": "textures/bg_bgBigBlackBroccoli_q0_1.ptex",
       "tex_w": 512,
       "tex_h": 128,
@@ -291,7 +331,7 @@
       "bytes": 66592
     },
     {
-      "id": 29,
+      "id": 33,
       "path": "textures/bg_bgBigBroccoli.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -301,7 +341,7 @@
       "bytes": 132128
     },
     {
-      "id": 30,
+      "id": 34,
       "path": "textures/bg_bgBisonPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -311,7 +351,7 @@
       "bytes": 132128
     },
     {
-      "id": 31,
+      "id": 35,
       "path": "textures/bg_bgBossPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -321,7 +361,7 @@
       "bytes": 132128
     },
     {
-      "id": 32,
+      "id": 36,
       "path": "textures/bg_bgBowserPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -331,7 +371,7 @@
       "bytes": 132128
     },
     {
-      "id": 33,
+      "id": 37,
       "path": "textures/bg_bgBroccoli.ptex",
       "tex_w": 128,
       "tex_h": 256,
@@ -341,7 +381,7 @@
       "bytes": 33824
     },
     {
-      "id": 34,
+      "id": 38,
       "path": "textures/bg_bgBrokenGlass_q0_0.ptex",
       "tex_w": 512,
       "tex_h": 512,
@@ -351,7 +391,7 @@
       "bytes": 1048608
     },
     {
-      "id": 35,
+      "id": 39,
       "path": "textures/bg_bgBrokenGlass_q1_0.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -361,7 +401,7 @@
       "bytes": 132128
     },
     {
-      "id": 36,
+      "id": 40,
       "path": "textures/bg_bgCartParallax1_q0_0.ptex",
       "tex_w": 512,
       "tex_h": 128,
@@ -371,7 +411,7 @@
       "bytes": 66592
     },
     {
-      "id": 37,
+      "id": 41,
       "path": "textures/bg_bgCartParallax1_q1_0.ptex",
       "tex_w": 128,
       "tex_h": 128,
@@ -381,7 +421,7 @@
       "bytes": 17440
     },
     {
-      "id": 38,
+      "id": 42,
       "path": "textures/bg_bgCartParallax2.ptex",
       "tex_w": 512,
       "tex_h": 64,
@@ -391,7 +431,7 @@
       "bytes": 33824
     },
     {
-      "id": 39,
+      "id": 43,
       "path": "textures/bg_bgCartParallax3.ptex",
       "tex_w": 512,
       "tex_h": 128,
@@ -401,7 +441,7 @@
       "bytes": 66592
     },
     {
-      "id": 40,
+      "id": 44,
       "path": "textures/bg_bgCartParallax4.ptex",
       "tex_w": 32,
       "tex_h": 128,
@@ -411,7 +451,7 @@
       "bytes": 5152
     },
     {
-      "id": 41,
+      "id": 45,
       "path": "textures/bg_bgChildren_q0_0.ptex",
       "tex_w": 512,
       "tex_h": 256,
@@ -421,7 +461,7 @@
       "bytes": 132128
     },
     {
-      "id": 42,
+      "id": 46,
       "path": "textures/bg_bgChildren_q1_0.ptex",
       "tex_w": 128,
       "tex_h": 256,
@@ -431,7 +471,7 @@
       "bytes": 33824
     },
     {
-      "id": 43,
+      "id": 47,
       "path": "textures/bg_bgDeadGuyBlood.ptex",
       "tex_w": 512,
       "tex_h": 512,
@@ -441,7 +481,7 @@
       "bytes": 263200
     },
     {
-      "id": 44,
+      "id": 48,
       "path": "textures/bg_bgDracula.ptex",
       "tex_w": 512,
       "tex_h": 256,
@@ -451,7 +491,7 @@
       "bytes": 132128
     },
     {
-      "id": 45,
+      "id": 49,
       "path": "textures/bg_bgEntrance1.ptex",
       "tex_w": 256,
       "tex_h": 256,
@@ -461,7 +501,7 @@
       "bytes": 66592
     },
     {
-      "id": 46,
+      "id": 50,
       "path": "textures/bg_bgFortress.ptex",
       "tex_w": 128,
       "tex_h": 128,
@@ -471,7 +511,7 @@
       "bytes": 17440
     },
     {
-      "id": 47,
+      "id": 51,
       "path": "textures/bg_bgGlassWindow_q0_0.ptex",
       "tex_w": 512,
       "tex_h": 512,
@@ -481,7 +521,7 @@
       "bytes": 1048608
     },
     {
-      "id": 48,
+      "id": 52,
       "path": "textures/bg_bgGlassWindow_q0_1.ptex",
       "tex_w": 512,
       "tex_h": 32,
@@ -491,7 +531,7 @@
       "bytes": 17440
     },
     {
-      "id": 49,
+      "id": 53,
       "path": "textures/bg_bgGrandPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -501,7 +541,7 @@
       "bytes": 132128
     },
     {
-      "id": 50,
+      "id": 54,
       "path": "textures/bg_bgGuyPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -511,7 +551,7 @@
       "bytes": 132128
     },
     {
-      "id": 51,
+      "id": 55,
       "path": "textures/bg_bgHaggarPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -521,7 +561,7 @@
       "bytes": 132128
     },
     {
-      "id": 52,
+      "id": 56,
       "path": "textures/bg_bgHarryPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -531,7 +571,7 @@
       "bytes": 132128
     },
     {
-      "id": 53,
+      "id": 57,
       "path": "textures/bg_bgHomeCollege.ptex",
       "tex_w": 512,
       "tex_h": 256,
@@ -541,7 +581,7 @@
       "bytes": 132128
     },
     {
-      "id": 54,
+      "id": 58,
       "path": "textures/bg_bgKarnovPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -551,7 +591,7 @@
       "bytes": 132128
     },
     {
-      "id": 55,
+      "id": 59,
       "path": "textures/bg_bgKenshiroPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -561,7 +601,7 @@
       "bytes": 132128
     },
     {
-      "id": 56,
+      "id": 60,
       "path": "textures/bg_bgKraidgiefBroccoli.ptex",
       "tex_w": 128,
       "tex_h": 256,
@@ -571,7 +611,7 @@
       "bytes": 33824
     },
     {
-      "id": 57,
+      "id": 61,
       "path": "textures/bg_bgLuBuPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -581,7 +621,7 @@
       "bytes": 132128
     },
     {
-      "id": 58,
+      "id": 62,
       "path": "textures/bg_bgMegaman.ptex",
       "tex_w": 128,
       "tex_h": 128,
@@ -591,7 +631,7 @@
       "bytes": 17440
     },
     {
-      "id": 59,
+      "id": 63,
       "path": "textures/bg_bgOwataPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -601,7 +641,7 @@
       "bytes": 132128
     },
     {
-      "id": 60,
+      "id": 64,
       "path": "textures/bg_bgRyuPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -611,7 +651,7 @@
       "bytes": 132128
     },
     {
-      "id": 61,
+      "id": 65,
       "path": "textures/bg_bgScroogePainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -621,7 +661,7 @@
       "bytes": 132128
     },
     {
-      "id": 62,
+      "id": 66,
       "path": "textures/bg_bgSinistarPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -631,7 +671,7 @@
       "bytes": 132128
     },
     {
-      "id": 63,
+      "id": 67,
       "path": "textures/bg_bgSkyFactory.ptex",
       "tex_w": 16,
       "tex_h": 16,
@@ -641,7 +681,7 @@
       "bytes": 1312
     },
     {
-      "id": 64,
+      "id": 68,
       "path": "textures/bg_bgSkyGuy1.ptex",
       "tex_w": 16,
       "tex_h": 16,
@@ -651,7 +691,7 @@
       "bytes": 1312
     },
     {
-      "id": 65,
+      "id": 69,
       "path": "textures/bg_bgSkyMechaBirdo_q0_0.ptex",
       "tex_w": 16,
       "tex_h": 512,
@@ -661,7 +701,7 @@
       "bytes": 9248
     },
     {
-      "id": 66,
+      "id": 70,
       "path": "textures/bg_bgSkyMechaBirdo_q0_1.ptex",
       "tex_w": 16,
       "tex_h": 128,
@@ -671,7 +711,7 @@
       "bytes": 3104
     },
     {
-      "id": 67,
+      "id": 71,
       "path": "textures/bg_bgVicPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -681,7 +721,7 @@
       "bytes": 132128
     },
     {
-      "id": 68,
+      "id": 72,
       "path": "textures/bg_bgXPainting.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -691,7 +731,7 @@
       "bytes": 132128
     },
     {
-      "id": 69,
+      "id": 73,
       "path": "textures/bg_bgZelda.ptex",
       "tex_w": 256,
       "tex_h": 512,
@@ -701,7 +741,7 @@
       "bytes": 132128
     },
     {
-      "id": 70,
+      "id": 74,
       "path": "textures/bg_tileMaster_q0_0.ptex",
       "tex_w": 512,
       "tex_h": 512,
@@ -711,7 +751,7 @@
       "bytes": 1048608
     },
     {
-      "id": 71,
+      "id": 75,
       "path": "textures/bg_tileMaster_q1_0.ptex",
       "tex_w": 512,
       "tex_h": 512,
@@ -721,7 +761,7 @@
       "bytes": 263200
     },
     {
-      "id": 72,
+      "id": 76,
       "path": "textures/bg_tileMaster_q0_1.ptex",
       "tex_w": 512,
       "tex_h": 512,
@@ -731,7 +771,7 @@
       "bytes": 263200
     },
     {
-      "id": 73,
+      "id": 77,
       "path": "textures/bg_tileMaster_q1_1.ptex",
       "tex_w": 512,
       "tex_h": 512,
@@ -741,13 +781,13 @@
       "bytes": 263200
     }
   ],
-  "texture_count": 74,
-  "total_ptex_file_bytes": 19097408,
-  "total_decoded_tex_ram_mb": 18.21,
-  "sprite_count": 222,
-  "frame_count": 656,
-  "mask_blob_bytes": 198369,
-  "sprites_bin_bytes": 228753,
+  "texture_count": 78,
+  "total_ptex_file_bytes": 20935616,
+  "total_decoded_tex_ram_mb": 19.96,
+  "sprite_count": 225,
+  "frame_count": 678,
+  "mask_blob_bytes": 204309,
+  "sprites_bin_bytes": 235453,
   "rooms": {
     "rGuy1": {
       "width": 4800,
@@ -755,9 +795,9 @@
       "speed": 50,
       "tiles": 1587,
       "instances": 1124,
-      "trigger_actions": 52,
-      "unparsed_triggers": 3,
-      "bin_bytes": 104736
+      "trigger_actions": 55,
+      "unparsed_triggers": 0,
+      "bin_bytes": 104772
     },
     "rMegaman": {
       "width": 2400,
@@ -765,9 +805,9 @@
       "speed": 50,
       "tiles": 760,
       "instances": 485,
-      "trigger_actions": 3,
-      "unparsed_triggers": 3,
-      "bin_bytes": 46186
+      "trigger_actions": 8,
+      "unparsed_triggers": 0,
+      "bin_bytes": 46246
     },
     "rZelda": {
       "width": 800,
@@ -775,9 +815,9 @@
       "speed": 50,
       "tiles": 1,
       "instances": 43,
-      "trigger_actions": 0,
-      "unparsed_triggers": 2,
-      "bin_bytes": 3066
+      "trigger_actions": 2,
+      "unparsed_triggers": 0,
+      "bin_bytes": 3090
     },
     "rKraidgiefLair": {
       "width": 6400,
@@ -785,9 +825,9 @@
       "speed": 50,
       "tiles": 1892,
       "instances": 680,
-      "trigger_actions": 13,
-      "unparsed_triggers": 1,
-      "bin_bytes": 78068
+      "trigger_actions": 14,
+      "unparsed_triggers": 0,
+      "bin_bytes": 78080
     },
     "rGraveyard": {
       "width": 4000,
@@ -795,9 +835,9 @@
       "speed": 50,
       "tiles": 860,
       "instances": 420,
-      "trigger_actions": 26,
-      "unparsed_triggers": 6,
-      "bin_bytes": 43512
+      "trigger_actions": 32,
+      "unparsed_triggers": 0,
+      "bin_bytes": 43584
     },
     "rMetroid": {
       "width": 3200,
@@ -805,9 +845,9 @@
       "speed": 30,
       "tiles": 1890,
       "instances": 430,
-      "trigger_actions": 5,
-      "unparsed_triggers": 3,
-      "bin_bytes": 60440
+      "trigger_actions": 8,
+      "unparsed_triggers": 0,
+      "bin_bytes": 60476
     },
     "rFactoryOutskirts": {
       "width": 4800,
@@ -815,9 +855,9 @@
       "speed": 50,
       "tiles": 3670,
       "instances": 1104,
-      "trigger_actions": 3,
-      "unparsed_triggers": 8,
-      "bin_bytes": 136076
+      "trigger_actions": 16,
+      "unparsed_triggers": 0,
+      "bin_bytes": 136232
     },
     "rCastlevania": {
       "width": 1600,
@@ -825,9 +865,9 @@
       "speed": 50,
       "tiles": 557,
       "instances": 178,
-      "trigger_actions": 2,
-      "unparsed_triggers": 1,
-      "bin_bytes": 21436
+      "trigger_actions": 3,
+      "unparsed_triggers": 0,
+      "bin_bytes": 21448
     },
     "rGuyEntrance": {
       "width": 800,
@@ -845,9 +885,9 @@
       "speed": 30,
       "tiles": 3119,
       "instances": 462,
-      "trigger_actions": 0,
-      "unparsed_triggers": 3,
-      "bin_bytes": 82284
+      "trigger_actions": 3,
+      "unparsed_triggers": 0,
+      "bin_bytes": 82320
     },
     "rBowserBoss": {
       "width": 1600,
@@ -865,9 +905,9 @@
       "speed": 50,
       "tiles": 533,
       "instances": 248,
-      "trigger_actions": 0,
-      "unparsed_triggers": 1,
-      "bin_bytes": 25928
+      "trigger_actions": 1,
+      "unparsed_triggers": 0,
+      "bin_bytes": 25940
     },
     "rDraculaBoss": {
       "width": 800,
@@ -895,9 +935,9 @@
       "speed": 30,
       "tiles": 594,
       "instances": 214,
-      "trigger_actions": 1,
-      "unparsed_triggers": 4,
-      "bin_bytes": 24536
+      "trigger_actions": 6,
+      "unparsed_triggers": 0,
+      "bin_bytes": 24596
     },
     "rGuyLabyrinth": {
       "width": 3200,
@@ -915,9 +955,9 @@
       "speed": 30,
       "tiles": 1716,
       "instances": 741,
-      "trigger_actions": 7,
-      "unparsed_triggers": 4,
-      "bin_bytes": 79450
+      "trigger_actions": 11,
+      "unparsed_triggers": 0,
+      "bin_bytes": 79498
     },
     "rGuyTower": {
       "width": 1600,
@@ -925,9 +965,9 @@
       "speed": 50,
       "tiles": 1631,
       "instances": 368,
-      "trigger_actions": 0,
-      "unparsed_triggers": 1,
-      "bin_bytes": 51896
+      "trigger_actions": 1,
+      "unparsed_triggers": 0,
+      "bin_bytes": 51908
     },
     "rGuyBoss": {
       "width": 800,

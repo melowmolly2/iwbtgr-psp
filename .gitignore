@@ -1,6 +1,8 @@
 build/
 build_psp/
+build-psp/
 dist/
+dist-psp/
 *.exe
 *.bmp
 *.png

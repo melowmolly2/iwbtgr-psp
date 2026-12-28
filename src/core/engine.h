@@ -184,6 +184,8 @@ private:
     void step_particles();
     void execute_trigger_action(RuntimeInstance& trig, const TriggerActionData& act);
     void fire_user0(RuntimeInstance& inst);
+    void queue_spawn_object(uint16_t obj_type, float x, float y);
+    void flush_pending_spawns();
     void on_boss_defeated(uint16_t orb_bit, const char* banner,
                           int story_room, bool use_story_xy, float story_x, float story_y);
 
@@ -210,6 +212,8 @@ private:
     int current_room_id_ = 0;
     int warp_cooldown_ = 0;
     std::vector<RuntimeInstance> instances_;
+    std::vector<RuntimeInstance> pending_spawns_;
+    uint32_t next_spawn_hex_ = 0xC0000001u;
     std::vector<bool> tile_alive_;
     std::unordered_map<uint32_t, size_t> hex_to_idx_;
     std::vector<RenderItem> render_queue_;
@@ -250,6 +254,13 @@ private:
     int spr_gib_foot_ = -1;
     int spr_game_over_ = -1;
     int spr_first_room_barrier_ = -1;
+    int spr_dumb_bugz_ = -1;
+    int spr_bird_ = -1;
+    int spr_turret_ = -1;
+    int spr_error_ = -1;
+    int spr_quick_laser_ = -1;
+    int spr_fire_marker_ = -1;
+    int spr_block_ = -1;
 
     GameState state_ = STATE_TITLE;
     DisplayMode display_mode_ = DISPLAY_LETTERBOX;
@@ -294,6 +305,7 @@ private:
     int banner_timer_ = 0;
     std::string banner_text_;
     int saved_toast_timer_ = 0;
+    int error_trap_timer_ = 0;
 
     SaveData save_;
     uint32_t rng_state_ = 0x12345678u;
