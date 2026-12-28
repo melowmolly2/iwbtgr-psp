@@ -18,7 +18,10 @@ enum WaypointKind {
     WP_BEAM = 0,
     WP_WAIT_ELEVATOR = 1,
     WP_BOARD_CRUSHER = 2,
-    WP_BOSS_BOT = 3
+    WP_BOSS_BOT = 3,
+    WP_WAIT_MOON = 4,
+    WP_RIDE_LONK = 5,
+    WP_SHOOT_BEAM = 6
 };
 
 struct SolverWaypoint {
@@ -84,6 +87,11 @@ static bool in_box(const GameEngine& eng, const SolverWaypoint& wp) {
         const RuntimeInstance* st = eng.find_instance_by_hex(0x00276968u);
         if (!st || !st->exists || st->y < 855.0f || st->vspeed > 0.0f) return false;
     }
+    if (wp.kind == WP_WAIT_MOON) {
+        // Wall block at (4768, 1504) must be smashed by MoonBigFall phase 2
+        const RuntimeInstance* wb = eng.find_instance_by_hex(0x00028B5Au);
+        if (wb && wb->exists) return false;
+    }
     return true;
 }
 
@@ -147,7 +155,8 @@ static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWay
                 int goal_len = step_len;
 
                 for (int fi = 0; fi < step_len; ++fi) {
-                    eng.step(act.f[fi]);
+                    uint32_t btn = act.f[fi] | ((wp.kind == WP_SHOOT_BEAM && (fi == 0 || fi == 3)) ? uint32_t(BTN_SHOOT) : 0u);
+                    eng.step(btn);
                     if (!eng.player().alive || eng.game_over_active()) {
                         dead = true;
                         break;
@@ -156,6 +165,20 @@ static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWay
                         hit_goal = true;
                         goal_len = fi + 1;
                         break;
+                    }
+                    // Don't accidentally backtrack through an entry warp into another room
+                    if (eng.current_room_id() != parent.snap.current_room_id &&
+                        eng.current_room_id() != wp.target_room) {
+                        dead = true;
+                        break;
+                    }
+                    if (eng.current_room_id() == parent.snap.current_room_id) {
+                        const PlayerState& cp = eng.player();
+                        if (cp.x < wp.clamp_x0 || cp.x > wp.clamp_x1 ||
+                            cp.y < wp.clamp_y0 || cp.y > wp.clamp_y1) {
+                            dead = true;
+                            break;
+                        }
                     }
                 }
                 if (dead) continue;
@@ -166,11 +189,17 @@ static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWay
                         p.y < wp.clamp_y0 || p.y > wp.clamp_y1) {
                         continue;
                     }
+                    if (wp.kind == WP_RIDE_LONK) {
+                        const RuntimeInstance* lonk = eng.find_instance_by_hex(0x0009E10Eu);
+                        if (lonk && lonk->exists && lonk->x < 610.0f && p.x > lonk->x + 55.0f) continue;
+                    }
                 }
 
                 if (hit_goal) {
                     std::vector<uint32_t> sol = parent.inputs;
-                    for (int fi = 0; fi < goal_len; ++fi) sol.push_back(act.f[fi]);
+                    for (int fi = 0; fi < goal_len; ++fi) {
+                        sol.push_back(act.f[fi] | ((wp.kind == WP_SHOOT_BEAM && (fi == 0 || fi == 3)) ? uint32_t(BTN_SHOOT) : 0u));
+                    }
                     BeamNode win;
                     win.snap = eng.capture_snapshot();
                     win.inputs = std::move(sol);
@@ -194,7 +223,9 @@ static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWay
                         BeamNode& dst = next_beam[it->second];
                         dst.snap = eng.capture_snapshot();
                         dst.inputs = parent.inputs;
-                        for (int fi = 0; fi < step_len; ++fi) dst.inputs.push_back(act.f[fi]);
+                        for (int fi = 0; fi < step_len; ++fi) {
+                            dst.inputs.push_back(act.f[fi] | ((wp.kind == WP_SHOOT_BEAM && (fi == 0 || fi == 3)) ? uint32_t(BTN_SHOOT) : 0u));
+                        }
                         dst.score = score;
                     }
                     continue;
@@ -203,7 +234,9 @@ static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWay
                 BeamNode cand;
                 cand.snap = eng.capture_snapshot();
                 cand.inputs = parent.inputs;
-                for (int fi = 0; fi < step_len; ++fi) cand.inputs.push_back(act.f[fi]);
+                for (int fi = 0; fi < step_len; ++fi) {
+                    cand.inputs.push_back(act.f[fi] | ((wp.kind == WP_SHOOT_BEAM && (fi == 0 || fi == 3)) ? uint32_t(BTN_SHOOT) : 0u));
+                }
                 cand.score = score;
                 cand.parent_bucket_hits = 0;
                 bucket_best[key] = next_beam.size();
@@ -338,6 +371,52 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Mike Tyson Defeated",    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 800,  1, 4, WP_BOSS_BOT,      ORB_TYSON},
         // 10. Exit past destroyed right TysonDoor (3968, 256)
         {"Tyson Exit",             0, 4015,  200, 4200,  430, 4080,  340, 3200,  100, 4250,  520,  60, 24, 6, WP_BEAM,          0},
+        // 11a. S(5,0): climb up through gap x=4032..4096 over block (4096..4160, y=128) to drop shaft
+        {"S(5,0) Shaft Entry",     0, 4168,   60, 4300,  260, 4210,  120, 3980,   10, 4320,  340,  60, 32, 6, WP_BEAM,          0},
+        // 11b. S(5,0)->S(5,2): drop down shaft and graze LEFT edge of MoonBigFall trigger (4576, 1465)
+        {"S(5,2) Moon Trigger",    0, 4565, 1460, 4600, 1620, 4576, 1520, 4000,   60, 4800, 1730,  80, 24, 6, WP_BEAM,          0},
+        // 12. Dodge MoonBigFall while it smashes the x=4768 wall, standing safely on lower block (4448..4540, y=1664)
+        {"S(5,2) Moon Cleared",    0, 4450, 1635, 4540, 1660, 4495, 1655, 4000, 1216, 4800, 1730,  80,  8, 6, WP_WAIT_MOON,     0},
+        // 13. Enter warp (4800, 1216) -> rZelda (room 2)
+        {"Enter rZelda",           2,    0,  900,  120, 1080, 4810, 1580, 4000, 1216, 4840, 1730,  60, 24, 6, WP_BEAM,          0},
+        // 14. rZelda -> rGraveyard (room 4) via Lonk & warp (800, 960)
+        {"Enter rGraveyard",       4,    0,  800,  160, 1060,  810,  990,    0,  900,  840, 1105, 110, 24, 6, WP_RIDE_LONK,     0},
+        // 15a. rGraveyard S(0,1) -> S(1,1)
+        {"rGrave S(0,1)->S(1,1)",  4,  810,  820,  960, 1160,  860, 1020,    6,  600,  980, 1200, 100, 24, 6, WP_BEAM,          0},
+        // 15b. rGraveyard S(1,1): drop to floor y=1152 and cross lower cycle-spike tunnel to x=1455
+        {"rGrave S(1,1) Tunnel",   4, 1430, 1085, 1475, 1148, 1455, 1130,  780,  940, 1520, 1180, 120, 24, 6, WP_BEAM,          0},
+        // 15c. rGraveyard S(1,1): climb from tunnel exit (1432,1143) to middle block (1152,896)
+        {"rGrave S(1,1) Ledge1",   4, 1140,  830, 1210,  892, 1168,  880, 1100,  800, 1520, 1180, 100, 24, 6, WP_BEAM,          0},
+        // 15d. rGraveyard S(1,1): hop left onto block (992,832) safe gap (x=1024..1055)
+        {"rGrave S(1,1) LeftStep", 4, 1020,  785, 1058,  828, 1038,  822,  940,  740, 1240,  920,  60, 24, 6, WP_BEAM,          0},
+        // 15e. rGraveyard S(1,1): jump up-right over spikeUp (1216,704) onto right end of block (1152,736)
+        {"rGrave S(1,1) TopRight", 4, 1248,  630, 1295,  732, 1265,  720,  940,  600, 1340,  860,  80, 24, 6, WP_BEAM,          0},
+        // 15f. rGraveyard S(1,1) -> S(1,0): shoot homing BIRDs while climbing into S(1,0) (saveVeryHard 1408,480)
+        {"rGrave S(1,1)->S(1,0)",  4, 1340,  420, 1530,  540, 1450,  480, 1140,  360, 1560,  840, 100, 32, 6, WP_SHOOT_BEAM,    0},
+        // 15e. rGraveyard S(1,0): cross movingPlatform (1024,480) to left side (saveMedium 928,320)
+        {"rGrave S(1,0) Left",     4,  830,  260,  960,  500,  890,  380,  800,  200, 1560,  580, 120, 24, 6, WP_BEAM,          0},
+        // 15h. rGraveyard S(1,0): stand on left ledge at x=802..829, y=320..409
+        {"rGrave S(1,0) LeftBlock",4,  802,  320,  829,  409,  816,  375,  785,  200, 1020,  540,  60, 16, 6, WP_BEAM,          0},
+        // 15i. rGraveyard S(1,0): jump up-right from (816,407) onto upper ledge block (960,320) (y=311)
+        {"rGrave S(1,0) UpperLedge",4, 960,  200, 1045,  311,  980,  280,  785,  140, 1120,  460,  60, 20, 6, WP_BEAM,          0},
+        // 15j. rGraveyard S(1,0) -> S(2,0): cross upper ledge (block 960,320) into S(2,0)
+        {"rGrave S(1,0)->S(2,0)",  4, 1620,   40, 1760,  340, 1660,  220,  940,   10, 1800,  340, 120, 20, 6, WP_SHOOT_BEAM,    0},
+        // 15k. rGraveyard S(2,0): run right across block (1632,384) and drop at x=1952..1984 to y=471
+        {"rGrave S(2,0) DropRight",4, 1945,  420, 1988,  480, 1968,  465, 1600,  160, 2000,  500,  60, 16, 6, WP_BEAM,          0},
+        // 15l. rGraveyard S(2,0): run left and drop to floor y=535 left of block (1824,480)
+        {"rGrave S(2,0) DropLeft", 4, 1700,  510, 1820,  542, 1780,  535, 1650,  400, 2000,  550,  80, 16, 6, WP_BEAM,          0},
+        // 15m. rGraveyard S(2,0): run right under block (1824,480) to moving-platform shaft bottom
+        {"rGrave S(2,0) Under",    4, 2040,  460, 2140,  542, 2080,  535, 1660,  460, 2160,  550,  80, 18, 6, WP_BEAM,          0},
+        // 15h. rGraveyard S(2,0): climb 3 moving platforms to saveMedium (2016,128)
+        {"rGrave S(2,0) Climb",    4, 1980,   40, 2140,  160, 2040,  120, 1940,   10, 2160,  560, 120, 24, 6, WP_BEAM,          0},
+        // 15i. rGraveyard S(2,0) -> S(3,0): land on PillarMove (y=119) and hop OVER block (2368,96) into S(3,0)
+        {"rGrave S(2,0)->S(3,0)",  4, 2410,   10, 2540,  220, 2430,   60, 1960,   10, 2560,  320, 100, 24, 6, WP_BEAM,          0},
+        // 15j. rGraveyard S(3,0): trigger MoonSmall (3008,352) to smash floor shaft
+        {"rGrave S(3,0) Moon",     4, 2990,  280, 3080,  440, 3020,  360, 2380,  -20, 3140,  520, 120, 24, 6, WP_SHOOT_BEAM,    0},
+        // 15k. rGraveyard S(3,0) -> rMechaBirdoBoss (room 13) via warp (2400,1216)
+        {"Enter rMechaBirdo",     13,    0,    0,  800,  608, 3060, 1220, 2400,   10, 3160, 1240, 140, 24, 6, WP_BEAM,          0},
+        // 16. Mecha Birdo Boss fight (handed off to BossRushBot)
+        {"Mecha Birdo Defeated",  13,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_BOSS_BOT,      ORB_BIRDO},
     };
     static const int kNumWaypoints = int(sizeof(kWaypoints) / sizeof(kWaypoints[0]));
 
@@ -405,10 +484,13 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
             eng->shutdown();
             return false;
         }
+        // Persist incremental progress after every solved split
+        tas.save_file(out_tas_path);
     }
 
     float expected_x = eng->player().x;
     float expected_y = eng->player().y;
+    uint8_t expected_orbs = eng->boss_orbs();
     uint32_t expected_frames = tas.total_frames();
     eng->shutdown();
 
@@ -443,7 +525,8 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
     }
     bool exact_pos = (std::fabs(replay->player().x - expected_x) < 0.01f &&
                       std::fabs(replay->player().y - expected_y) < 0.01f);
-    if (replay->deaths() != 0 || !(replay->boss_orbs() & ORB_TYSON) || !exact_pos) {
+    if (replay->deaths() != 0 || replay->boss_orbs() != expected_orbs ||
+        !(replay->boss_orbs() & ORB_TYSON) || !(replay->boss_orbs() & ORB_BIRDO) || !exact_pos) {
         std::fprintf(stderr,
                      "FAIL: Story TAS replay desynced (deaths=%d orbs=0x%02x got=(%.2f,%.2f) exp=(%.2f,%.2f))\n",
                      replay->deaths(), unsigned(replay->boss_orbs()),

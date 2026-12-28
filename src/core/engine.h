@@ -121,6 +121,14 @@ struct ParticleEntity {
     int depth;
 };
 
+struct MoonFallState {
+    bool active;
+    int phase;
+    int timer;
+    float x, y;
+    float vspeed;
+};
+
 struct RenderItem {
     int16_t depth;
     uint8_t kind; // 0 = tile, 1 = instance, 2 = player, 3 = bullet, 4 = particle
@@ -155,6 +163,7 @@ public:
         bool blood_emitting;
         int blood_emit_timer;
         float blood_emit_x, blood_emit_y;
+        MoonFallState moon_fall;
 
         bool game_over_active;
         int game_over_timer;
@@ -360,6 +369,7 @@ private:
     int blood_emit_timer_ = 0;
     float blood_emit_x_ = 0.0f;
     float blood_emit_y_ = 0.0f;
+    MoonFallState moon_fall_ = {false, 0, 0, 0.0f, 0.0f, 0.0f};
 
     bool game_over_active_ = false;
     int game_over_timer_ = 0;

@@ -396,6 +396,22 @@ void GameEngine::reset_room_instances() {
             inst.timer = 0; // pos
             inst.sub_state = 0; // use_sequel
         }
+        if (current_room_id_ == 2 && inst.hex_id == 0x0016B013u) {
+            // ZeldaCollision.gml: scale 256x480 collision mask to full room
+            inst.xscale = float(room_asset_.header.width) / 256.0f;
+            inst.yscale = float(room_asset_.header.height) / 480.0f;
+        }
+        if (current_room_id_ == 2 && inst.hex_id == 0x0009E10Eu) {
+            // Lonk.gml: patrolling 5x Link with rideable head platform
+            inst.hspeed = 1.2625f;
+            inst.xscale = 5.0f;
+            inst.yscale = 5.0f;
+            inst.flags |= FLAG_PLATFORM;
+        }
+        if (current_room_id_ == 4 && inst.hex_id == 0x002E36B5u) {
+            // PillarMove.gml: sprPillarMove has origin_x=-96, so x=xstart already places top at (xstart+96, y)
+            inst.flags |= FLAG_PLATFORM;
+        }
         if (inst.obj_type == OBJ_TYSON_DOOR) {
             if (boss_orbs_ & ORB_TYSON) {
                 inst.exists = false;
@@ -671,6 +687,10 @@ void GameEngine::reset_room_instances() {
             inst.yscale = 5.0f;
             inst.flags |= FLAG_PLATFORM;
         }
+        if (current_room_id_ == 4 && inst.hex_id == 0x002E36B5u) {
+            // PillarMove.gml: sprPillarMove has origin_x=-96, so x=xstart already places top at (xstart+96, y)
+            inst.flags |= FLAG_PLATFORM;
+        }
         if (inst.obj_type == OBJ_ORB_MOTHER && (boss_orbs_ & ORB_MOTHER)) {
             inst.exists = false;
         }
@@ -756,6 +776,7 @@ void GameEngine::reset_room_instances() {
     for (int i = 0; i < MAX_PARTICLES; ++i) particles_[i].active = false;
     blood_emitting_ = false;
     blood_emit_timer_ = 0;
+    moon_fall_ = {false, 0, 0, 0.0f, 0.0f, 0.0f};
     game_over_active_ = false;
     game_over_timer_ = 0;
     warp_cooldown_ = 0;
@@ -1610,6 +1631,7 @@ GameEngine::GameSnapshot GameEngine::capture_snapshot() const {
     s.blood_emit_timer = blood_emit_timer_;
     s.blood_emit_x = blood_emit_x_;
     s.blood_emit_y = blood_emit_y_;
+    s.moon_fall = moon_fall_;
     s.game_over_active = game_over_active_;
     s.game_over_timer = game_over_timer_;
     s.deaths = deaths_;
@@ -1662,6 +1684,7 @@ void GameEngine::restore_snapshot(const GameSnapshot& s) {
     blood_emit_timer_ = s.blood_emit_timer;
     blood_emit_x_ = s.blood_emit_x;
     blood_emit_y_ = s.blood_emit_y;
+    moon_fall_ = s.moon_fall;
     game_over_active_ = s.game_over_active;
     game_over_timer_ = s.game_over_timer;
     deaths_ = s.deaths;
@@ -2390,6 +2413,44 @@ void GameEngine::step_instances() {
         // Integrate velocity
         inst.x += inst.hspeed;
         inst.y += inst.vspeed;
+
+        // Lonk (rZelda): patrol x=140..658 and sword-swing kill window
+        if (current_room_id_ == 2 && inst.hex_id == 0x0009E10Eu) {
+            if (inst.x > 658.0f) inst.hspeed = -std::fabs(inst.hspeed);
+            if (inst.x < 140.0f) inst.hspeed = std::fabs(inst.hspeed);
+            inst.xscale = (inst.hspeed >= 0.0f) ? 5.0f : -5.0f;
+            if (inst.timer > 0) {
+                --inst.timer;
+                if (player_.alive && std::fabs(player_.x - inst.x) < 42.0f &&
+                    std::fabs(player_.y - (inst.y + 40.0f)) < 48.0f) {
+                    kill_player();
+                }
+            }
+        }
+
+        // MoonSmall (rGraveyard 0x00160B1A): falls at vspeed=6 when triggered, smashing floor to rMechaBirdoBoss
+        if (current_room_id_ == 4 && inst.hex_id == 0x00160B1Au) {
+            if (inst.active && inst.vspeed == 0.0f) {
+                inst.vspeed = 6.0f;
+                inst.flags |= FLAG_KILLER;
+            }
+            if (inst.vspeed > 0.0f) {
+                for (size_t j = 0; j < instances_.size(); ++j) {
+                    RuntimeInstance& b = instances_[j];
+                    if (!b.exists || b.obj_type != OBJ_BLOCK_TRAP_DESTRUCTIBLE) continue;
+                    if (b.y < inst.y + 64.0f) destroy_instance(b);
+                }
+                if (inst.y > 1280.0f) inst.exists = false;
+            }
+        }
+
+        // PillarMove (rGraveyard 0x002E36B5): slides left 88px (from xstart+96 to xstart+8 via origin_x=-96) when active
+        if (current_room_id_ == 4 && inst.hex_id == 0x002E36B5u && inst.active) {
+            if (inst.timer < 20) ++inst.timer;
+            float f = float(inst.timer) * 0.05f;
+            if (f > 1.0f) f = 1.0f;
+            inst.x = inst.xstart - 88.0f * (f * f);
+        }
 
         // FirstRoomSpike stops on FirstRoomSpikeWall
         if (inst.obj_type == OBJ_FIRST_ROOM_SPIKE && inst.hspeed != 0.0f) {
@@ -3278,6 +3339,66 @@ void GameEngine::step_instances() {
             }
         }
     }
+    // MoonBigFall (rGuy1 S(5,2)): two moon slams that smash blockTrapDestructible walls to rZelda
+    if (current_room_id_ == 0 && moon_fall_.active) {
+        ++moon_fall_.timer;
+        if (moon_fall_.phase == 0) {
+            moon_fall_.y += 24.0f;
+            if (moon_fall_.y >= 1517.0f) {
+                moon_fall_.y = 1517.0f;
+                moon_fall_.phase = 1;
+                moon_fall_.timer = 0;
+            }
+        } else if (moon_fall_.phase == 1) {
+            moon_fall_.x -= 6.0f;
+            moon_fall_.y = 1517.0f + float(moon_fall_.timer) * 0.25f -
+                           std::fabs(std::sin(float(moon_fall_.timer) * 0.25f)) * 28.0f;
+            if (moon_fall_.x <= 3872.0f) {
+                moon_fall_.phase = 2;
+                moon_fall_.x = 4672.0f;
+                moon_fall_.y = 637.0f;
+                moon_fall_.timer = 0;
+            }
+        } else if (moon_fall_.phase == 2) {
+            moon_fall_.y += 12.0f;
+            if (moon_fall_.y >= 1517.0f) {
+                moon_fall_.y = 1517.0f;
+                moon_fall_.phase = 3;
+                moon_fall_.timer = 0;
+            }
+        } else if (moon_fall_.phase == 3) {
+            moon_fall_.x -= 6.0f;
+            moon_fall_.y = 1517.0f + float(moon_fall_.timer) * 1.1f -
+                           std::fabs(std::sin(float(moon_fall_.timer) * 0.25f)) * 24.0f;
+            if (moon_fall_.x <= 4144.0f) {
+                moon_fall_.phase = 4;
+                moon_fall_.vspeed = 0.0f;
+            }
+        } else {
+            moon_fall_.vspeed += 0.4f;
+            moon_fall_.y += moon_fall_.vspeed;
+            if (moon_fall_.y > 2050.0f) moon_fall_.active = false;
+        }
+        if (moon_fall_.active && moon_fall_.phase < 4) {
+            for (size_t j = 0; j < instances_.size(); ++j) {
+                RuntimeInstance& b = instances_[j];
+                if (!b.exists || b.obj_type != OBJ_BLOCK_TRAP_DESTRUCTIBLE) continue;
+                float dx = (b.x + 16.0f) - moon_fall_.x;
+                float dy = (b.y + 16.0f) - moon_fall_.y;
+                if (dx * dx + dy * dy <= 122.0f * 122.0f) {
+                    destroy_instance(b);
+                }
+            }
+            if (player_.alive) {
+                float pdx = player_.x - moon_fall_.x;
+                float pdy = player_.y - moon_fall_.y;
+                if (pdx * pdx + pdy * pdy <= 102.0f * 102.0f) {
+                    kill_player();
+                }
+            }
+        }
+    }
+
     flush_pending_spawns();
 }
 
@@ -3306,6 +3427,18 @@ void GameEngine::step_triggers() {
 
         if (!trig.lock) {
             trig.lock = true;
+            if (current_room_id_ == 0 && trig.hex_id == 0x000B7852u && !moon_fall_.active) {
+                moon_fall_.active = true;
+                moon_fall_.phase = 0;
+                moon_fall_.timer = 0;
+                moon_fall_.x = 4608.0f;
+                moon_fall_.y = 589.0f;
+                moon_fall_.vspeed = 0.0f;
+            }
+            if (current_room_id_ == 2 && (trig.hex_id == 0x0001CF81u || trig.hex_id == 0x00233998u)) {
+                RuntimeInstance* lonk = find_instance_by_hex_mut(0x0009E10Eu);
+                if (lonk && lonk->exists && lonk->timer == 0) lonk->timer = 12;
+            }
             for (uint16_t k = 0; k < trig.trigger_action_count; ++k) {
                 const TriggerActionData& act = room_asset_.trigger_actions[trig.trigger_action_start + k];
                 if (act.mode == 0) execute_trigger_action(trig, act);
@@ -3574,6 +3707,24 @@ void GameEngine::render() {
         }
     }
 
+    // MoonBigFall (rGuy1 S(5,2)) visual
+    if (current_room_id_ == 0 && moon_fall_.active) {
+        float mx = moon_fall_.x - cam_x_;
+        float my = moon_fall_.y - cam_y_;
+        if (mx > -140.0f && mx < VIRTUAL_W + 140.0f && my > -140.0f && my < VIRTUAL_H + 140.0f) {
+            plat_draw_rect_grad(mx - 110.0f, my - 80.0f, 220.0f, 160.0f,
+                                make_rgba(235, 235, 245, 255), make_rgba(190, 190, 210, 255));
+            plat_draw_rect_grad(mx - 80.0f, my - 110.0f, 160.0f, 220.0f,
+                                make_rgba(245, 245, 255, 255), make_rgba(200, 200, 220, 255));
+            plat_draw_rect_grad(mx - 45.0f, my - 35.0f, 24.0f, 24.0f,
+                                make_rgba(30, 30, 40, 255), make_rgba(30, 30, 40, 255));
+            plat_draw_rect_grad(mx + 20.0f, my - 35.0f, 24.0f, 24.0f,
+                                make_rgba(30, 30, 40, 255), make_rgba(30, 30, 40, 255));
+            plat_draw_rect_grad(mx - 40.0f, my + 25.0f, 80.0f, 18.0f,
+                                make_rgba(40, 20, 20, 255), make_rgba(40, 20, 20, 255));
+        }
+    }
+
     // 4. Game Over overlay (visible after 20 frames, matching gameOver.gml)
     if (game_over_active_ && game_over_timer_ >= 20 && spr_game_over_ >= 0) {
         draw_sprite_at(spr_game_over_, 0, cam_x_ + 400.0f, cam_y_ + 304.0f, 1.0f, 1.0f);
@@ -3640,6 +3791,7 @@ void GameEngine::render() {
             plat_draw_text_screen(6, 4, hud, make_rgba(255, 255, 255), 1);
         }
         if (bot_enabled_ || tas_.is_replaying()) {
+            int right_edge = (display_mode_ == DISPLAY_LETTERBOX) ? 419 : PSP_W;
             if (tas_.is_replaying()) {
                 uint32_t f = tas_.current_frame();
                 uint32_t total_sec = f / 50u;
@@ -3649,11 +3801,13 @@ void GameEngine::render() {
                 char tbuf[32];
                 std::snprintf(tbuf, sizeof(tbuf), "TAS %02u:%02u.%u",
                               unsigned(mins), unsigned(secs), unsigned(tenths));
-                plat_draw_rect_screen(372, 16, 104, 12, make_rgba(0, 0, 0, 195));
-                plat_draw_text_screen(378, 18, tbuf, make_rgba(255, 230, 100), 1);
+                int tx = right_edge - 106;
+                plat_draw_rect_screen(tx, 16, 102, 12, make_rgba(0, 0, 0, 195));
+                plat_draw_text_screen(tx + 5, 18, tbuf, make_rgba(255, 230, 100), 1);
             } else {
-                plat_draw_rect_screen(436, 16, 40, 12, make_rgba(0, 0, 0, 195));
-                plat_draw_text_screen(444, 18, "BOT", make_rgba(110, 230, 255), 1);
+                int bx = right_edge - 44;
+                plat_draw_rect_screen(bx, 16, 40, 12, make_rgba(0, 0, 0, 195));
+                plat_draw_text_screen(bx + 8, 18, "BOT", make_rgba(110, 230, 255), 1);
             }
         }
     } else if (state_ == STATE_TITLE) {
