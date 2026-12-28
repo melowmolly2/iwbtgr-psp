@@ -350,6 +350,10 @@ void GameEngine::reset_room_instances() {
         if (inst.obj_type == OBJ_SAVE_HARD && diff_ > 1) inst.exists = false;
         if (inst.obj_type == OBJ_SAVE_VERY_HARD && diff_ > 2) inst.exists = false;
         if (inst.obj_type == OBJ_JUMP_REFRESHER) inst.exists = false; // Boshy only
+        if (current_room_id_ == 7 && inst.hex_id == 0x000EB81Cu) {
+            // FallStair (rCastlevania): solid until player stands on it, then shakes 20f and falls
+            inst.flags |= (FLAG_SOLID | FLAG_BLOCK);
+        }
         if (inst.obj_type == OBJ_DELICIOUS_FRUIT) inst.image_speed = 0.2f; // mmf_animspeed(20)
         if (inst.obj_type == OBJ_FIRST_ROOM_BARRIER) {
             inst.sprite_id = int16_t(spr_first_room_barrier_);
@@ -3306,6 +3310,26 @@ void GameEngine::step_instances() {
             inst.sub_state = 1;
             inst.y = inst.ystart;
             inst.hspeed = 6.25f;
+        }
+
+        // FallStair (rCastlevania 0x000EB81C): solid until stepped on, shakes 20 frames, then drops
+        if (current_room_id_ == 7 && inst.hex_id == 0x000EB81Cu) {
+            if (!inst.active && player_.alive &&
+                player_.x >= inst.x - 8.0f && player_.x <= inst.x + 104.0f &&
+                player_.y >= inst.y - 16.0f && player_.y <= inst.y + 4.0f) {
+                inst.active = true;
+            }
+            if (inst.active) {
+                if (inst.timer < 20) {
+                    inst.x = (inst.timer % 2 == 0) ? (inst.xstart - 1.0f) : inst.xstart;
+                } else if (inst.timer == 20) {
+                    inst.x = inst.xstart;
+                    inst.flags &= uint16_t(~(FLAG_SOLID | FLAG_BLOCK));
+                    inst.vspeed = 6.25f;
+                }
+                ++inst.timer;
+                if (inst.y > 1280.0f) inst.exists = false;
+            }
         }
 
         // CatThing animates, drops a fruit at frame 5, then destroys at end

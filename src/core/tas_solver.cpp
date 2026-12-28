@@ -486,6 +486,26 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Factory S(3,1) DropFlrB",  6, 2610, 1040, 2685, 1086, 2660, 1070, 2400,  900, 2710, 1095,  60, 16, 6, WP_BEAM,          0},
         {"Factory S(3,1) ToExit",    6, 2730, 1000, 2860, 1086, 2790, 1070, 2550, 1000, 2900, 1095,  60, 16, 6, WP_BEAM,          0},
         {"Enter rCastlevania2",    7,    0,    0, 1600, 1216, 2816,  560, 2720,  400, 2910, 1100, 120, 24, 6, WP_BEAM,          0},
+        // 18a. rCastlevania S(1,1): stairs left to block (1248,928) -> (1120,1056) -> (928,960) -> (928,832) -> (864,704) -> S(1,0)
+        {"Castle S(1,1) Stairs",   7, 1220,  890, 1315,  935, 1265,  918, 1200,  850, 1590, 1050,  60, 16, 6, WP_BEAM,          0},
+        {"Castle S(1,1) LowBlk",   7, 1100, 1015, 1165, 1060, 1136, 1046, 1080,  850, 1330, 1150,  60, 16, 6, WP_BEAM,          0},
+        {"Castle S(1,1) Mid1",     7,  910,  915,  975,  960,  944,  948,  800,  860, 1170, 1150,  60, 16, 6, WP_BEAM,          0},
+        {"Castle S(1,1) Mid2",     7,  910,  785,  975,  832,  944,  820,  800,  740, 1060,  970,  60, 16, 6, WP_BEAM,          0},
+        {"Castle S(1,1) Top1",     7,  848,  655,  915,  704,  880,  692,  800,  600, 1040,  850,  60, 16, 6, WP_BEAM,          0},
+        {"Castle S(1,1) FallStr",  7,  965,  625, 1060,  672, 1020,  658,  830,  560, 1120,  720,  60, 16, 6, WP_BEAM,          0},
+        {"Castle S(1,1) Stairs2",  7,  885,  490,  985,  575,  935,  535,  840,  450, 1160,  710,  60, 24, 6, WP_BEAM,          0},
+        // 18b. rCastlevania S(1,0): cross right via movingPlatform (1373,490) to right blocks (1312,416) -> (1328,352) -> movingPlatform (864,288) -> S(0,0)
+        {"Castle S(1,0) Right1",   7, 1280,  370, 1390,  420, 1340,  405,  860,  340, 1420,  620, 120, 24, 6, WP_BEAM,          0},
+        {"Castle S(1,0) LedgeR",   7, 1306,  310, 1385,  345, 1340,  327, 1240,  240, 1420,  430,  60, 20, 6, WP_BEAM,          0},
+        {"Castle S(1,0) RideL",    7,  905,  240,  975,  330,  935,  279,  880,  220, 1410,  430, 140, 24, 6, WP_BEAM,          0},
+        {"Castle S(1,0)->S(0,0)",  7,  730,  400,  820,  480,  768,  468,  720,  220, 1020,  520,  80, 24, 6, WP_BEAM,          0},
+        // 18c. rCastlevania S(0,0): cross movingPlatforms left to warp (-32,224) -> rDraculaBoss (room 12)
+        {"Castle S(0,0) Mid1",     7,  460,  260,  540,  320,  495,  308,  440,  220,  830,  520, 120, 24, 6, WP_BEAM,          0},
+        {"Castle S(0,0) Mid2",     7,  240,  240,  390,  330,  310,  280,  220,  200,  560,  520, 100, 24, 6, WP_BEAM,          0},
+        {"Castle S(0,0) LowL",     7,  110,  420,  210,  495,  144,  468,   90,  220,  400,  535, 120, 24, 6, WP_BEAM,          0},
+        {"Enter rDraculaBoss",    12,    0,    0,  800,  608,   10,  320,  -40,  200,  220,  535,  80, 20, 6, WP_BEAM,          0},
+        // 19. Dracula Boss fight (handed off to BossRushBot -> warps to rFactoryOutskirts room 6 at 2464,1072)
+        {"Dracula Defeated",      12,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_BOSS_BOT,      ORB_DRACULA},
     };
     static const int kNumWaypoints = int(sizeof(kWaypoints) / sizeof(kWaypoints[0]));
 
@@ -595,7 +615,8 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
     bool exact_pos = (std::fabs(replay->player().x - expected_x) < 0.01f &&
                       std::fabs(replay->player().y - expected_y) < 0.01f);
     if (replay->deaths() != 0 || replay->boss_orbs() != expected_orbs ||
-        !(replay->boss_orbs() & ORB_TYSON) || !(replay->boss_orbs() & ORB_BIRDO) || !exact_pos) {
+        !(replay->boss_orbs() & ORB_TYSON) || !(replay->boss_orbs() & ORB_BIRDO) ||
+        !(replay->boss_orbs() & ORB_DRACULA) || !exact_pos) {
         std::fprintf(stderr,
                      "FAIL: Story TAS replay desynced (deaths=%d orbs=0x%02x got=(%.2f,%.2f) exp=(%.2f,%.2f))\n",
                      replay->deaths(), unsigned(replay->boss_orbs()),
