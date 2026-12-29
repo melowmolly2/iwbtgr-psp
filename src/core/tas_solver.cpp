@@ -88,7 +88,7 @@ static bool in_box(const GameEngine& eng, const SolverWaypoint& wp) {
     const PlayerState& p = eng.player();
     if (!p.alive || p.x < wp.x0 || p.x > wp.x1 || p.y < wp.y0 || p.y > wp.y1) return false;
     // Don't hand off a mid-room split while airborne without a double-jump left
-    if (wp.kind == WP_BEAM && !(wp.x0 == 0.0f && wp.y0 == 0.0f) && !p.djump && p.vspeed > 0.0f) return false;
+    if (wp.kind == WP_BEAM && wp.target_orb != 4 && !(wp.x0 == 0.0f && wp.y0 == 0.0f) && !p.djump && p.vspeed > 0.0f) return false;
     if ((wp.kind == WP_BEAM || wp.kind == WP_SHOOT_BEAM) && wp.target_orb == 2 && !p.djump) return false;
     if (wp.kind == WP_BEAM && wp.target_orb == 3 && (std::fabs(p.vspeed) > 0.01f || !p.djump)) return false;
     if (wp.kind == WP_BOARD_CRUSHER) {
@@ -382,7 +382,17 @@ static bool solve_wait_first_spike(GameEngine& eng, TasRunner& tas, const Solver
         }
         const RuntimeInstance* sp = eng.find_instance_by_hex(0x0024B048u);
         bool done = false;
-        if (wp.target_orb == 10) {
+        if (wp.target_orb == 14) {
+            done = (eng.player().x >= 22600.0f);
+        } else if (wp.target_orb == 13) {
+            done = (eng.player().x >= 13850.0f);
+        } else if (wp.target_orb == 12) {
+            const RuntimeInstance* cart = eng.find_instance_by_hex(0x00324725u);
+            done = (cart && cart->exists && cart->x >= eng.player().x - 24.0f);
+        } else if (wp.target_orb == 11) {
+            const RuntimeInstance* mp = eng.find_instance_by_hex(0x00117540u);
+            done = (mp && mp->exists && mp->x >= 4160.0f && mp->x <= 4210.0f && mp->hspeed < 0.0f);
+        } else if (wp.target_orb == 10) {
             const RuntimeInstance* mp = eng.find_instance_by_hex(0x00225927u);
             done = (mp && mp->exists && mp->x >= 2200.0f && mp->hspeed < 0.0f);
         } else if (wp.target_orb == 9) {
@@ -843,6 +853,83 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Met S(0,2) OverPillar",  5,  695, 1410,  740, 1468,  720, 1455,  680, 1340,  900, 1560,  60, 16, 6, WP_BEAM,          0},
         {"Met S(0,2) Bridge",      5,  618, 1515,  658, 1532,  636, 1527,  580, 1340,  760, 1560,  60, 16, 6, WP_BEAM,          3},
         {"Mother Brain Defeated",  6,    0,    0, 3200, 4864,    0,    0,    0,    0,    0,    0, 5000, 1, 1, WP_BOSS_BOT,      ORB_MOTHER},
+        // 28. Factory Escape: rFactoryOutskirts (928,3600) -> S(2,5) -> S(2,4) -> S(2,3) -> S(2,2) -> S(3,2) -> S(4,2) -> S(5,2) -> S(5,1) -> rGuyEntrance -> rGuyRoad
+        {"Esc S(2,5) Floor",       6, 1160, 3550, 1300, 3582, 1220, 3575,  900, 3540, 1340, 3635,  60, 12, 6, WP_BEAM,          0},
+        {"Esc S(2,5) RunR",        6, 2150, 3540, 2260, 3582, 2220, 3575, 1140, 3500, 2300, 3600, 100, 12, 6, WP_BEAM,          0},
+        {"Esc S(2,5) StairsR",     6, 2240, 3360, 2360, 3425, 2300, 3400, 2100, 3320, 2380, 3590,  80, 16, 6, WP_SHOOT_BEAM,    0},
+        {"Esc S(2,5) MidL",        6, 1820, 3280, 1960, 3415, 1880, 3350, 1740, 3240, 2380, 3530,  90, 20, 6, WP_SHOOT_BEAM,    0},
+        {"Esc S(2,5) OnPlat52",    6, 1672, 3240, 1726, 3398, 1696, 3340, 1640, 3220, 1980, 3425,  80, 16, 6, WP_BEAM,          3},
+        {"Esc S(2,5) Align52",     6, 1694, 3340, 1698, 3395, 1696, 3380, 1670, 3320, 1726, 3405,  50, 16, 3, WP_BEAM,          3},
+        {"Esc S(2,5) Ride52_A",    6, 1694, 3340, 1697, 3352, 1696, 3400, 1672, 3200, 1728, 3405,  60, 16, 4, WP_BEAM,          3},
+        {"Esc S(2,5) Ride52_B",    6, 1694, 3305, 1697, 3317, 1696, 3370, 1672, 3200, 1726, 3375,  70, 20, 3, WP_BEAM,          3},
+        {"Esc S(2,5) Ride52_C",    6, 1694, 3270, 1716, 3292, 1696, 3335, 1685, 3150, 1726, 3340,  70, 20, 3, WP_BEAM,          3},
+        {"Esc S(2,5) Ride52_D",    6, 1700, 3210, 1724, 3240, 1712, 3295, 1696, 3120, 1726, 3300,  80, 16, 4, WP_BEAM,          3},
+        {"Esc S(2,5) Ride52_E",    6, 1700, 3145, 1724, 3180, 1712, 3245, 1696, 3100, 1726, 3250,  80, 16, 4, WP_BEAM,          3},
+        {"Esc S(2,5) Ride52_F",    6, 1700, 3125, 1724, 3150, 1712, 3190, 1696, 3100, 1726, 3195,  60, 16, 4, WP_BEAM,          3},
+        {"Esc S(2,5) Edge52R",     6, 1728, 3125, 1736, 3155, 1732, 3145, 1715, 3100, 1740, 3160,  20, 12, 2, WP_BEAM,          3},
+        {"Esc S(2,5) MidGap",      6, 1815, 3110, 1885, 3158, 1865, 3140, 1720, 3050, 1920, 3165,  30, 24, 3, WP_BEAM,          1},
+        {"Esc S(2,5) TopL",        6, 1916, 3095, 2080, 3165, 1960, 3145, 1810, 3050, 2120, 3175,  50, 20, 4, WP_BEAM,          0},
+        {"Esc S(2,4) Entry",       6, 2268, 2940, 2310, 3004, 2288, 2995, 1920, 2900, 2380, 3180,  90, 16, 6, WP_BEAM,          3},
+        {"Esc S(2,4) Over70",      6, 2195, 2912, 2248, 2955, 2225, 2930, 2180, 2890, 2380, 3015,  50, 16, 6, WP_BEAM,          0},
+        {"Esc S(2,4) MidL",        6, 1664, 2900, 1750, 3005, 1680, 2970, 1650, 2860, 2260, 3015, 100, 16, 6, WP_BEAM,          0},
+        {"Esc S(2,4) CouchTop",    6, 1664, 2515, 1740, 2580, 1680, 2545, 1640, 2490, 1790, 3015,  70, 16, 6, WP_BEAM,          0},
+        {"Esc S(2,4) Over54",      6, 1756, 2520, 1790, 2595, 1774, 2560, 1650, 2490, 1805, 2630,  40, 16, 4, WP_BEAM,          0},
+        {"Esc S(2,4) DropR",       6, 1820, 2740, 1940, 2815, 1875, 2780, 1740, 2510, 2120, 2830,  80, 16, 6, WP_BEAM,          0},
+        {"Esc S(2,4)->S(2,3)",     6, 1980, 2340, 2110, 2460, 2040, 2400, 1800, 2320, 2160, 2820, 100, 20, 6, WP_BEAM,          0},
+        {"Esc S(2,3) OnLedge71",   6, 2200, 2220, 2268, 2298, 2235, 2280, 2060, 2220, 2380, 2560, 120, 16, 6, WP_BEAM,          3},
+        {"Esc S(2,3) Ledge71",     6, 2040, 2220, 2120, 2298, 2070, 2280, 2020, 2200, 2280, 2340,  80, 16, 6, WP_BEAM,          0},
+        {"Esc S(2,3) OnPlat60",    6, 1895, 2318, 1950, 2334, 1920, 2327, 1885, 2240, 2150, 2355, 120, 24, 6, WP_BEAM,          3},
+        {"Esc S(2,3) WallTop",     6, 1890, 1952, 1965, 2012, 1925, 1980, 1880, 1940, 2000, 2350, 120, 20, 6, WP_BEAM,          0},
+        {"Esc S(2,3) Corr58",      6, 1984, 1856, 2060, 1915, 2015, 1880, 1885, 1850, 2140, 2025,  80, 16, 6, WP_BEAM,          0},
+        {"Esc S(2,3) Corr58L",     6, 1730, 1856, 1800, 1890, 1760, 1875, 1720, 1850, 2080, 1915,  70, 16, 6, WP_BEAM,          0},
+        {"Esc S(2,3)->S(2,2)",     6, 1640, 1700, 1785, 1785, 1740, 1750, 1630, 1680, 1820, 1900,  70, 16, 6, WP_BEAM,          0},
+        {"Esc S(2,2)->S(3,2)",     6, 2360, 1540, 2480, 1725, 2410, 1620, 1630, 1340, 2520, 1790, 120, 16, 6, WP_BEAM,          0},
+        {"Esc S(3,2) Mid",         6, 2800, 1440, 2940, 1725, 2880, 1580, 2340, 1340, 2980, 1760, 100, 16, 6, WP_BEAM,          0},
+        {"Esc S(3,2)->S(4,2)",     6, 3160, 1440, 3290, 1725, 3230, 1620, 2780, 1340, 3320, 1760, 100, 16, 6, WP_BEAM,          0},
+        {"Esc S(4,2) Mid",         6, 3580, 1360, 3720, 1725, 3650, 1500, 3140, 1340, 3760, 1760, 100, 16, 6, WP_BEAM,          0},
+        {"Esc S(4,2)->S(5,2)",     6, 3980, 1400, 4120, 1495, 4064, 1455, 3560, 1340, 4160, 1760, 100, 16, 6, WP_BEAM,          0},
+        {"Esc S(5,2) WaitPlat",      6,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 320,  1, 4, WP_WAIT_FIRST_SPIKE, 11},
+        {"Esc S(5,2) OnPlat",      6, 4100, 1735, 4380, 1758, 4180, 1751, 3960, 1400, 4420, 1790, 140, 24, 6, WP_BEAM,          3},
+        {"Esc S(5,2) UnderL",      6, 4300, 1640, 4410, 1765, 4380, 1690, 4080, 1600, 4430, 1785, 160, 20, 6, WP_BEAM,          0},
+        {"Esc S(5,2) Over44",      6, 4416, 1344, 4540, 1406, 4480, 1375, 4285, 1340, 4580, 1765, 120, 20, 6, WP_BEAM,          0},
+        {"Esc S(5,2) DropShaft",   6, 4560, 1640, 4680, 1695, 4610, 1670, 4410, 1340, 4700, 1720,  90, 16, 6, WP_BEAM,          0},
+        {"Esc S(5,2) CouchBot",    6, 4695, 1695, 4765, 1758, 4736, 1735, 4540, 1620, 4780, 1765,  80, 16, 6, WP_BEAM,          0},
+        {"Esc S(5,2)->S(5,1)",     6, 4695, 1200, 4775, 1310, 4725, 1280, 4685, 1180, 4785, 1765,  90, 16, 4, WP_BEAM,          0},
+        {"Esc S(5,1) TopR",        6, 4685,  900, 4790,  990, 4735,  960, 4675,  860, 4800, 1330,  80, 16, 4, WP_BEAM,          0},
+        {"Esc S(5,1) Under141",    6, 4450, 1030, 4540, 1245, 4475, 1180, 4445,  920, 4800, 1270, 100, 16, 6, WP_BEAM,          0},
+        {"Esc S(5,1) Over138",     6, 4340,  860, 4415,  955, 4380,  900, 4320,  820, 4550, 1180, 100, 20, 6, WP_BEAM,          0},
+        {"Esc S(5,1) Ledge34",     6, 4100,  940, 4240, 1085, 4150, 1050, 4080,  820, 4420, 1140, 100, 16, 6, WP_BEAM,          0},
+        {"Esc->rGuyEntrance",      8,    0,    0,  800,  608, 3960, 1060, 3940,  608, 4280, 1120,  90, 16, 6, WP_BEAM,          0},
+        {"Enter rGuyRoad",         9,    0,    0, 30000, 608,  400,  475,    0,    0,  800,  608,  80, 16, 6, WP_BEAM,          0},
+        // 29. rGuyRoad (room 9): sprint & walljump x=401..24288 -> Mecha Dragon (ORB_DRAGON) -> rGuyFortress1 (room 14)
+        {"Road Cart x=2500",       9, 2440,  420, 2600,  512, 2500,  480,  350,    0, 2650,  560, 140, 12, 6, WP_BEAM,          0},
+        {"Road Over3040",          9, 3060,  280, 3200,  382, 3120,  340, 2400,  180, 3250,  540,  80, 16, 6, WP_BEAM,          0},
+        {"Road Thru3584",          9, 3620,  370, 3740,  465, 3680,  420, 3020,  200, 3800,  540,  80, 16, 6, WP_BEAM,          0},
+        {"Road Over3872",          9, 3920,  220, 4080,  480, 3980,  300, 3600,  120, 4120,  540,  80, 16, 6, WP_BEAM,          0},
+        {"Road Under4384",         9, 4610,  420, 4720,  512, 4650,  470, 3900,  220, 4750,  540, 140, 24, 3, WP_BEAM,          0},
+        {"Road x=6000",            9, 5920,  420, 6060,  512, 6000,  475, 4500,  220, 6100,  560, 120, 16, 6, WP_BEAM,          0},
+        {"Road x=8000",            9, 7900,  420, 8100,  512, 8000,  475, 5900,  220, 8200,  560, 140, 16, 6, WP_BEAM,          0},
+        {"Road Sec8400 OnL265",    9, 8446,  240, 8508,  280, 8454,  255, 7880,  160, 8580,  540, 100, 20, 6, WP_BEAM,          0},
+        {"Road Sec8400 Over",      9, 8580,  195, 8680,  254, 8630,  225, 8440,  185, 8800,  540,  80, 24, 4, WP_BEAM,          0},
+        {"Road Sec8400 Exit",      9, 8840,  450, 8960,  512, 8900,  495, 8540,  190, 9000,  540,  80, 16, 6, WP_BEAM,          0},
+        {"Road OverBills",         9, 10200, 320, 10400, 512, 10300, 360, 8820,  100, 10450, 540, 120, 16, 6, WP_BEAM,          0},
+        {"Road x=11500",           9, 11420, 320, 11580, 512, 11500, 360, 10180, 100, 11620, 540, 120, 16, 6, WP_BEAM,          0},
+        {"Road Sec11800 Top",      9, 11910,  96, 12050, 180, 11960, 130, 11400,  60, 12100, 520, 120, 20, 6, WP_BEAM,          0},
+        {"Road Pit1 Jump1",        9, 12370, 300, 12660, 560, 12450, 420, 11880,  40, 12700, 605, 100, 24, 4, WP_BEAM,          0},
+        {"Road Pit1 Land",         9, 12995, 300, 13200, 512, 13080, 460, 12350, 180, 13250, 605, 100, 24, 4, WP_BEAM,          0},
+        {"Road WaitCart1",         9,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 300,  1, 4, WP_WAIT_FIRST_SPIKE, 12},
+        {"Road BoardCart1",        9, 13080, 458, 13350, 478, 13160, 471, 13000, 320, 13400, 520,  60, 16, 4, WP_BEAM,          3},
+        {"Road RideCart1",         9,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 300,  1, 4, WP_WAIT_FIRST_SPIKE, 13},
+        {"Road Pit2 Start",        9, 13880, 280, 13950, 382, 13930, 330, 13800, 100, 14020, 540,  80, 16, 6, WP_BEAM,          0},
+        {"Road Pit2 Boost1",       9, 14345, 150, 14450, 290, 14410, 220, 13860,  60, 14480, 595, 140, 28, 3, WP_BEAM,          0},
+        {"Road Pit2 High2",        9, 14590, 100, 14710, 225, 14660, 160, 14340,  40, 14740, 560, 120, 32, 2, WP_BEAM,          0},
+        {"Road Pit2 OverR",        9, 14725,   0, 14860, 120, 14760,  60, 14545,   0, 14880, 360, 140, 32, 3, WP_BEAM,          4},
+        {"Road Pit2 Land",         9, 14990, 300, 15150, 512, 15050, 480, 14700,   0, 15200, 595, 160, 24, 4, WP_BEAM,          0},
+        {"Road WaitCart2",         9,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 300,  1, 4, WP_WAIT_FIRST_SPIKE, 12},
+        {"Road BoardCart2",        9, 14980, 458, 15350, 478, 15120, 471, 14950, 320, 15400, 520,  60, 16, 4, WP_BEAM,          3},
+        {"Road RideHyper",         9,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_WAIT_FIRST_SPIKE, 14},
+        {"Road x=23200",           9, 23100, 340, 23300, 512, 23200, 420, 22500, 100, 23350, 540, 160, 16, 6, WP_BEAM,          0},
+        {"Mecha Dragon Defeated", 14,    0,    0,  3200, 2432,    0,   0,     0,   0,     0,   0, 6000, 1, 1, WP_BOSS_BOT,      ORB_DRAGON},
     };
     static const int kNumWaypoints = int(sizeof(kWaypoints) / sizeof(kWaypoints[0]));
 
@@ -955,7 +1042,8 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
     if (replay->deaths() != 0 || replay->boss_orbs() != expected_orbs ||
         !(replay->boss_orbs() & ORB_TYSON) || !(replay->boss_orbs() & ORB_BIRDO) ||
         !(replay->boss_orbs() & ORB_DRACULA) || !(replay->boss_orbs() & ORB_KRAIDGIEF) ||
-        !(replay->boss_orbs() & ORB_BOWSER) || !(replay->boss_orbs() & ORB_MOTHER) || !exact_pos) {
+        !(replay->boss_orbs() & ORB_BOWSER) || !(replay->boss_orbs() & ORB_MOTHER) ||
+        !(replay->boss_orbs() & ORB_DRAGON) || !exact_pos) {
         std::fprintf(stderr,
                      "FAIL: Story TAS replay desynced (deaths=%d orbs=0x%02x got=(%.2f,%.2f) exp=(%.2f,%.2f))\n",
                      replay->deaths(), unsigned(replay->boss_orbs()),

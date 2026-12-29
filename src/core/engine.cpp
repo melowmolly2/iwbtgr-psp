@@ -273,8 +273,11 @@ bool GameEngine::change_room(int room_id, bool use_dest_x, float dest_x, bool us
     player_.xscale = (prev_xscale != 0.0f) ? prev_xscale : 1.0f;
     player_.djump = prev_djump;
     player_.on_platform = false;
+    player_.carted = false;
     player_.hang = false;
     player_.walljump = 0;
+    player_.walljump_boost = 0;
+    player_.altj = 0;
     player_.alive = true;
     warp_cooldown_ = 15;
 
@@ -682,6 +685,24 @@ void GameEngine::reset_room_instances() {
             inst.active = false;
             inst.timer = 0;
             inst.sub_state = 0;
+        }
+        if (current_room_id_ == 6 &&
+            (inst.hex_id == 0x0029A89Eu || inst.hex_id == 0x00397BDAu || inst.hex_id == 0x002F6E86u ||
+             inst.hex_id == 0x00199D4Cu || inst.hex_id == 0x0003D513u || inst.hex_id == 0x0008AD80u ||
+             inst.hex_id == 0x00206875u || inst.hex_id == 0x001205C6u || inst.hex_id == 0x003A6008u)) {
+            // couchTrap (couchTrap.gml): static at frame 0 until Kid collides, then launches vspeed=-30
+            inst.image_speed = 0.0f;
+            inst.image_index = 0.0f;
+            inst.active = false;
+        }
+        if (current_room_id_ == 9 && inst.hex_id == 0x00324725u) {
+            // Cart (Cart.gml) in rGuyRoad (room 9): moving minecart platform
+            inst.hspeed = 4.0f;
+            inst.active = true;
+            inst.sub_state = 0; // next CartSpeedup index
+            inst.image_speed = 0.5f;
+            inst.image_index = 0.0f;
+            inst.flags |= FLAG_PLATFORM;
         }
         if (inst.obj_type == OBJ_ASCENT_PLATFORM) {
             inst.flags |= FLAG_PLATFORM;
@@ -1895,7 +1916,18 @@ void GameEngine::step_player() {
     if (buttons_ & BTN_RIGHT) h += 1;
     if (buttons_ & BTN_LEFT) h -= 1;
 
-    if (h != 0) {
+    if (player_.walljump_boost < 0) {
+        if (player_.walljump == 0) {
+            ++player_.altj;
+            if (player_.altj >= 10) {
+                if (player_.hspeed > 0.0f) player_.hspeed -= 1.0f;
+                else if (player_.hspeed < 0.0f) player_.hspeed += 1.0f;
+                player_.altj = 0;
+            }
+            player_.vspeed += 0.1f;
+            if (std::fabs(player_.hspeed) < 4.0f) player_.walljump_boost = 0;
+        }
+    } else if (h != 0) {
         player_.hspeed = 3.0f * float(h);
         player_.xscale = float(h);
         player_.sprite_id = spr_run_;
@@ -1904,6 +1936,14 @@ void GameEngine::step_player() {
         player_.hspeed = 0.0f;
         player_.sprite_id = spr_idle_;
         player_.image_speed = 0.2f;
+    }
+    if (current_room_id_ == 9 && player_.carted && !player_.on_platform && player_.walljump_boost == 0) {
+        const RuntimeInstance* cart = find_instance_by_hex(0x00324725u);
+        if (cart && cart->active) {
+            player_.hspeed += cart->hspeed;
+        } else {
+            player_.carted = false;
+        }
     }
 
     if (player_.on_platform) {
@@ -1924,7 +1964,9 @@ void GameEngine::step_player() {
     }
 
     // Apply gravity (GM8 applies gravity before step collision integration)
-    player_.vspeed = std::min(player_.vspeed + 0.4f, player_.hang ? 2.0f : 9.0f);
+    if (!(player_.walljump_boost < 0 && player_.walljump > 0)) {
+        player_.vspeed = std::min(player_.vspeed + 0.4f, player_.hang ? 2.0f : 9.0f);
+    }
 
     if (pressed_ & BTN_SHOOT) player_shoot();
     if ((pressed_ & BTN_JUMP) && !player_.hang) player_jump();
@@ -1947,8 +1989,17 @@ void GameEngine::step_player() {
             if ((pressed_ & BTN_RIGHT) || (pressed_ & BTN_JUMP)) {
                 if (buttons_ & BTN_JUMP) {
                     player_.sprite_id = spr_jump_;
-                    player_.vspeed = -9.0f;
-                    player_.hspeed = 15.0f;
+                    if (current_room_id_ >= 9 && player_near_obj(2.0f, OBJ_WALLJUMP_L)) {
+                        player_.carted = false;
+                        player_.walljump_boost = -1;
+                        player_.hspeed = 10.0f;
+                        player_.vspeed = -10.0f;
+                        player_.altj = 2;
+                    } else {
+                        player_.vspeed = -9.0f;
+                        player_.hspeed = 15.0f;
+                        player_.walljump_boost = 0;
+                    }
                     player_.walljump = 2;
                     plat_play_sfx("jump1");
                 } else {
@@ -1989,12 +2040,16 @@ void GameEngine::step_player() {
         if (player_.hspeed <= 0.0f) move_contact_solid(180.0f, std::fabs(player_.hspeed));
         else move_contact_solid(0.0f, std::fabs(player_.hspeed));
         player_.hspeed = 0.0f;
+        player_.carted = false;
+        player_.walljump_boost = 0;
     }
     if (!place_free(player_.x, player_.y + player_.vspeed)) {
         if (player_.vspeed > 0.0f) {
             move_contact_solid(270.0f, std::fabs(player_.vspeed));
             player_.djump = true;
             player_.on_platform = false;
+            player_.carted = false;
+            player_.walljump_boost = 0;
         } else {
             move_contact_solid(90.0f, std::fabs(player_.vspeed));
         }
@@ -2002,6 +2057,8 @@ void GameEngine::step_player() {
     }
     if (!place_free(player_.x + player_.hspeed, player_.y + player_.vspeed)) {
         player_.hspeed = 0.0f;
+        player_.carted = false;
+        player_.walljump_boost = 0;
     }
 
     // RyuWind upward wind shaft in rFactoryOutskirts (room 6): (2734, 608, 164x608)
@@ -2541,6 +2598,58 @@ void GameEngine::step_instances() {
         inst.x += inst.hspeed;
         inst.y += inst.vspeed;
 
+        // Cart (Cart.gml) in rGuyRoad (room 9)
+        if (current_room_id_ == 9 && inst.hex_id == 0x00324725u && inst.active) {
+            // Keep Cart synced with Kid at the exits of the 3 walljump gauntlets (Sec8400, Pit1, Pit2)
+            bool wait_gate = (inst.x >= 8840.0f && inst.x < 8900.0f && player_.x < 8830.0f) ||
+                             (inst.x >= 13000.0f && inst.x < 13060.0f && player_.x < 12990.0f) ||
+                             (inst.x >= 14980.0f && inst.x < 15040.0f && player_.x < 14970.0f);
+            if (wait_gate) {
+                inst.x -= inst.hspeed;
+            }
+            static const float kCartSpeedupX[20] = {
+                15072.0f, 15232.0f, 15392.0f, 15648.0f, 15904.0f,
+                16064.0f, 16160.0f, 16256.0f, 16352.0f, 16544.0f,
+                16768.0f, 16864.0f, 17024.0f, 17216.0f, 17856.0f,
+                18688.0f, 18848.0f, 19200.0f, 19456.0f, 20096.0f
+            };
+            while (inst.sub_state < 20 && inst.x >= kCartSpeedupX[inst.sub_state]) {
+                inst.hspeed += 1.0f;
+                ++inst.sub_state;
+            }
+            if (inst.image_index >= 2.0f) inst.image_index = 0.0f;
+            if (player_.alive && player_.on_platform) {
+                int psid = (inst.mask_id >= 0) ? inst.mask_id : inst.sprite_id;
+                if (psid >= 0) {
+                    CollBody kb = {player_.x, player_.y + 2.0f, 1.0f, 1.0f, player_.mask_id, 0};
+                    CollBody mb = {inst.x, inst.y, inst.xscale, inst.yscale, psid, 0};
+                    if (bodies_collide(assets_, kb, mb)) {
+                        player_.carted = true;
+                        if (inst.hspeed > 5.0f) {
+                            if (player_.x < inst.x + 34.0f) player_.x = inst.x + 34.0f;
+                            if (player_.x > inst.x + 76.0f) player_.x = inst.x + 76.0f;
+                        }
+                    }
+                }
+            }
+            if (inst.x >= 22624.0f) {
+                inst.x = 22624.0f;
+                inst.hspeed = 0.0f;
+                inst.active = false;
+                inst.image_speed = 0.0f;
+                inst.flags &= ~FLAG_PLATFORM;
+                plat_play_sfx("metal2short");
+                player_.carted = false;
+                if (player_.alive && std::fabs(player_.x - 22677.0f) < 120.0f && player_.y >= 420.0f) {
+                    player_.x = 22640.0f;
+                    player_.y = 432.0f;
+                    player_.hspeed = 15.0f;
+                    player_.vspeed = -10.0f;
+                    player_.djump = true;
+                }
+            }
+        }
+
         // Lonk (rZelda): patrol x=140..658 and sword-swing kill window
         if (current_room_id_ == 2 && inst.hex_id == 0x0009E10Eu) {
             if (inst.x > 658.0f) inst.hspeed = -std::fabs(inst.hspeed);
@@ -2581,6 +2690,30 @@ void GameEngine::step_instances() {
 
         if (current_room_id_ == 6 && inst.hex_id == 0x001635D7u && inst.timer > 0) {
             --inst.timer;
+        }
+        if (current_room_id_ == 6 &&
+            (inst.hex_id == 0x0029A89Eu || inst.hex_id == 0x00397BDAu || inst.hex_id == 0x002F6E86u ||
+             inst.hex_id == 0x00199D4Cu || inst.hex_id == 0x0003D513u || inst.hex_id == 0x0008AD80u ||
+             inst.hex_id == 0x00206875u || inst.hex_id == 0x001205C6u || inst.hex_id == 0x003A6008u)) {
+            // couchTrap (couchTrap.gml): launches Kid upward (vspeed=-30, djump=1) on touch
+            if (!inst.active && player_.alive && inst.sprite_id >= 0) {
+                CollBody kb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
+                CollBody cb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, 0};
+                if (bodies_collide(assets_, kb, cb)) {
+                    inst.active = true;
+                    inst.image_speed = 0.6f;
+                    player_.vspeed = -30.0f;
+                    player_.djump = true;
+                    plat_play_sfx("tysonhitted");
+                }
+            } else if (inst.active && inst.image_speed > 0.0f) {
+                const SpriteAsset* sa = assets_.get_sprite(inst.sprite_id);
+                int fcnt = sa ? int(sa->info.frame_count) : 1;
+                if (inst.image_index >= float(std::max(0, fcnt - 1))) {
+                    inst.image_index = float(std::max(0, fcnt - 1));
+                    inst.image_speed = 0.0f;
+                }
+            }
         }
 
         // rFactoryOutskirts RyuButton / Ryu / FactoryCeiling puzzle

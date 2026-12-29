@@ -604,12 +604,20 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
         return out_btn;
     }
 
-    // 7. Mecha Dragon (rGuyRoad, room 9, platform x=24064..24288, y=512)
+    // 7. Mecha Dragon (rGuyRoad, room 9, platform x=24064..24288, y=512; flat floor extends left to x=14976)
     if (rid == 9) {
         const RuntimeInstance* b = find_boss(OBJ_DRAGON);
         if (!b) { prev_jump_ = false; return 0u; }
-        bool align = (b->vulnerable && b->y < 460.0f && engine.active_enemy_bullets() < 2);
-        out_btn = step_combat(engine, 24076.0f, 24274.0f, 512.0f, 24140.0f, 1,
+        int face = (b->x >= p.x) ? 1 : -1;
+        bool boss_rush_pos = (b->x >= 24400.0f);
+        float left_x = boss_rush_pos ? 24076.0f : 22840.0f;
+        float pref_x = boss_rush_pos ? 24140.0f :
+                       std::max(22860.0f, std::min(24140.0f, b->x - 300.0f));
+        bool overhead = (std::fabs(b->x - p.x) < 240.0f);
+        int tmod = b->timer % 60;
+        bool align = (!overhead && b->vulnerable && b->y < 460.0f &&
+                      engine.active_enemy_bullets() < 2 && (tmod < 20 || tmod > 36));
+        out_btn = step_combat(engine, left_x, 24274.0f, 512.0f, pref_x, face,
                               b->vulnerable, false, align, 300.0f, true,
                               0, 0, 0, 0, 0, 0);
         prev_jump_ = (out_btn & BTN_JUMP) != 0;

@@ -79,8 +79,11 @@ struct PlayerState {
     bool alive;
     bool djump;
     bool on_platform;
+    bool carted;
     bool hang;
     int walljump;
+    int walljump_boost;
+    int altj;
     float x, y;
     float xprevious, yprevious;
     float hspeed, vspeed;
