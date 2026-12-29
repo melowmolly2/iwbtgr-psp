@@ -24,7 +24,8 @@ enum WaypointKind {
     WP_SHOOT_BEAM = 6,
     WP_RYU_BTN_OFF = 7,
     WP_RYU_TRIGGER = 8,
-    WP_RYU_BTN_ON = 9
+    WP_RYU_BTN_ON = 9,
+    WP_WAIT_FIRST_SPIKE = 10
 };
 
 struct SolverWaypoint {
@@ -84,8 +85,10 @@ static bool in_box(const GameEngine& eng, const SolverWaypoint& wp) {
     if (eng.current_room_id() != wp.target_room) return false;
     const PlayerState& p = eng.player();
     if (!p.alive || p.x < wp.x0 || p.x > wp.x1 || p.y < wp.y0 || p.y > wp.y1) return false;
-    // Don't hand off a split while airborne without a double-jump left
-    if (wp.kind == WP_BEAM && !p.djump && p.vspeed > 0.0f) return false;
+    // Don't hand off a mid-room split while airborne without a double-jump left
+    if (wp.kind == WP_BEAM && !(wp.x0 == 0.0f && wp.y0 == 0.0f) && !p.djump && p.vspeed > 0.0f) return false;
+    if (wp.kind == WP_BEAM && wp.target_orb == 2 && !p.djump) return false;
+    if (wp.kind == WP_BEAM && wp.target_orb == 3 && (std::fabs(p.vspeed) > 0.01f || !p.djump)) return false;
     if (wp.kind == WP_BOARD_CRUSHER) {
         const RuntimeInstance* st = eng.find_instance_by_hex(0x00276968u);
         if (!st || !st->exists || st->y < 855.0f || st->vspeed > 0.0f) return false;
@@ -101,6 +104,10 @@ static bool in_box(const GameEngine& eng, const SolverWaypoint& wp) {
     if (wp.kind == WP_RYU_BTN_ON) {
         const RuntimeInstance* b = eng.find_instance_by_hex(0x000329D5u);
         if (!b || b->sub_state != 0) return false;
+    }
+    if (wp.kind == WP_WAIT_FIRST_SPIKE && wp.target_orb == 99) {
+        const RuntimeInstance* sp = eng.find_instance_by_hex(0x0024B048u);
+        if (!sp || !sp->exists || !sp->active) return false;
     }
     if (wp.kind == WP_WAIT_MOON) {
         // Wall block at (4768, 1504) must be smashed by MoonBigFall phase 2
@@ -174,6 +181,10 @@ static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWay
                     uint32_t btn = act.f[fi] | (shoot ? uint32_t(BTN_SHOOT) : 0u);
                     eng.step(btn);
                     if (!eng.player().alive || eng.game_over_active()) {
+                        dead = true;
+                        break;
+                    }
+                    if (wp.kind == WP_BEAM && wp.target_orb == 1 && !eng.player().djump) {
                         dead = true;
                         break;
                     }
@@ -309,6 +320,80 @@ solved:
                 eng.current_room_id());
     std::fflush(stdout);
     return true;
+}
+
+static bool solve_wait_first_spike(GameEngine& eng, TasRunner& tas, const SolverWaypoint& wp) {
+    uint32_t start_total = tas.total_frames();
+    const int max_frames = wp.max_chunks * wp.chunk_frames;
+    for (int f = 1; f <= max_frames; ++f) {
+        uint32_t btn = 0u;
+        if (wp.target_orb == 9) {
+            float jump_y = (f >= 285 && f <= 325) ? 358.0f : 335.0f;
+            if (eng.player().hang) {
+                if (eng.player().y > jump_y) {
+                    btn = uint32_t(BTN_JUMP);
+                }
+            } else {
+                uint32_t dir = (eng.player().hspeed >= 0.0f) ? uint32_t(BTN_RIGHT) : uint32_t(BTN_LEFT);
+                if (eng.player().y > 350.0f) dir = uint32_t(BTN_RIGHT);
+                // Keep Kid in the safe band (below y=256 spikes, above y=384 WheelTrap)
+                if (eng.player().vspeed < -2.0f && eng.player().y > 322.0f) {
+                    btn = dir | uint32_t(BTN_JUMP);
+                } else {
+                    btn = dir;
+                }
+            }
+        }
+        eng.step(btn);
+        tas.record_buttons(btn);
+        if (!eng.player().alive || eng.game_over_active()) {
+            std::fprintf(stderr, "FAIL: Kid died during '%s' at f=%d p=(%.0f,%.0f)\n",
+                         wp.split_name, f, eng.player().x, eng.player().y);
+            return false;
+        }
+        const RuntimeInstance* sp = eng.find_instance_by_hex(0x0024B048u);
+        bool done = false;
+        if (wp.target_orb == 9) {
+            const RuntimeInstance* wt = eng.find_instance_by_hex(0x00339AB8u);
+            done = (wt && wt->exists && wt->x > 5240.0f);
+        } else if (wp.target_orb >= 4 && wp.target_orb <= 8) {
+            const RuntimeInstance* tc = eng.find_instance_by_hex(0x003065DAu);
+            int target_t = (wp.target_orb == 5) ? 540 :
+                           (wp.target_orb == 6) ? 630 :
+                           (wp.target_orb == 7) ? 850 :
+                           (wp.target_orb == 8) ? 1760 : 1980;
+            done = (tc && tc->exists && tc->timer >= target_t);
+        } else if (wp.target_orb == 3) {
+            const EnemyBullet* eb = eng.enemy_bullets();
+            for (int bi = 0; bi < GameEngine::MAX_ENEMY_BULLETS; ++bi) {
+                if (eb[bi].active && eb[bi].hspeed > 0.0f && eb[bi].hspeed < 3.5f &&
+                    eb[bi].x >= 550.0f && eb[bi].x <= 570.0f && eb[bi].y > 1400.0f) {
+                    done = true;
+                    break;
+                }
+            }
+        } else if (sp && sp->exists) {
+            if (wp.target_orb == 0) done = (sp->hspeed < 0.0f && sp->x < 2900.0f);
+            else if (wp.target_orb == 1) done = (!sp->active);
+            else if (wp.target_orb == 2) done = (sp->x > 3000.0f);
+        }
+        if (done) {
+            tas.add_split(wp.split_name);
+            std::printf("  [SPLIT] %-24s +%4u frames (total=%5u, p=(%.0f,%.0f), room=%d)\n",
+                        wp.split_name,
+                        unsigned(tas.total_frames() - start_total),
+                        unsigned(tas.total_frames()),
+                        eng.player().x, eng.player().y,
+                        eng.current_room_id());
+            std::fflush(stdout);
+            return true;
+        }
+    }
+    const RuntimeInstance* sp = eng.find_instance_by_hex(0x0024B048u);
+    std::fprintf(stderr, "FAIL: '%s' timed out after %d frames (p=(%.0f,%.0f) sp_x=%.1f sp_h=%.1f act=%d)\n",
+                 wp.split_name, max_frames, eng.player().x, eng.player().y,
+                 sp ? sp->x : -1.0f, sp ? sp->hspeed : 0.0f, (sp && sp->active) ? 1 : 0);
+    return false;
 }
 
 static bool solve_boss_with_bot(GameEngine& eng, TasRunner& tas, const SolverWaypoint& wp) {
@@ -506,6 +591,87 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Enter rDraculaBoss",    12,    0,    0,  800,  608,   10,  320,  -40,  200,  220,  535,  80, 20, 6, WP_BEAM,          0},
         // 19. Dracula Boss fight (handed off to BossRushBot -> warps to rFactoryOutskirts room 6 at 2464,1072)
         {"Dracula Defeated",      12,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_BOSS_BOT,      ORB_DRACULA},
+        // 20a. Post-Dracula: rFactoryOutskirts (2464,1072) -> RyuWind shaft -> warp 002BDFFA -> (3040,624) -> rGuyEntrance (room 8)
+        {"Factory PostDrac Shaft", 6, 2740, 1000, 2860, 1086, 2800, 1070, 2440,  980, 2900, 1095,  60, 16, 6, WP_BEAM,          0},
+        {"Factory PostDrac Top",   6, 3000,  580, 3190,  800, 3100,  640, 2720,  520, 3210, 1100,  80, 20, 6, WP_BEAM,          0},
+        {"Enter rGuyEntrance",     8,    0,    0,  800,  608, 3210,  700, 2980,  580, 3240, 1095,  60, 16, 6, WP_BEAM,          0},
+        // 20b. rGuyEntrance (room 8) -> drop into warp (64,512) -> rGuy1 (room 0) at (2577,1303)
+        {"Return rGuy1",           0, 2400, 1216, 2800, 1450,  144,  520,    0,    0,  260,  580,  80, 20, 6, WP_BEAM,          0},
+        // 20c. rGuy1 S(3,2) -> S(2,2) -> S(1,2) -> S(0,2) -> warp (352,1824) -> rKraidgiefLair (room 3)
+        {"rGuy1 Left TrigSpk",     0, 2980, 1420, 3120, 1436, 3050, 1431, 2400, 1260, 3160, 1520,  60, 16, 6, WP_BEAM,          0},
+        {"rGuy1 SafeWall1",        0, 3142, 1420, 3164, 1436, 3154, 1431, 3020, 1340, 3166, 1445,  30, 16, 6, WP_WAIT_FIRST_SPIKE, 99},
+        {"rGuy1 WaitRetract",      0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 120,  1, 4, WP_WAIT_FIRST_SPIKE, 0},
+        {"rGuy1 DropSafe2L",       0, 2436, 1545, 2458, 1562, 2445, 1559, 2432, 1340, 3166, 1568, 120, 16, 6, WP_BEAM,          0},
+        {"rGuy1 WaitReset",        0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 160,  1, 4, WP_WAIT_FIRST_SPIKE, 1},
+        {"rGuy1 ReTrigSpk",        0, 2500, 1420, 2585, 1436, 2544, 1431, 2432, 1340, 2620, 1568,  40, 16, 6, WP_WAIT_FIRST_SPIKE, 99},
+        {"rGuy1 DropDodge",        0, 2436, 1545, 2458, 1562, 2445, 1559, 2432, 1340, 2620, 1568,  30, 16, 6, WP_BEAM,          0},
+        {"rGuy1 WaitClear",        0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,  40,  1, 4, WP_WAIT_FIRST_SPIKE, 2},
+        {"rGuy1 ClimbHole1",       0, 2495, 1380, 2585, 1435, 2544, 1405, 2432, 1330, 2620, 1568,  40, 16, 6, WP_BEAM,          0},
+        {"rGuy1 Left S(2,2) In",   0, 2240, 1340, 2390, 1440, 2300, 1390, 2200, 1330, 2620, 1568,  60, 16, 6, WP_BEAM,          0},
+        {"rGuy1 S(2,2) PlatL",     0, 1720, 1320, 1860, 1500, 1760, 1410, 1680, 1270, 2400, 1620, 100, 24, 6, WP_BEAM,          0},
+        {"rGuy1 S(1,2) In",        0, 1490, 1340, 1580, 1410, 1530, 1375, 1440, 1270, 1900, 1620,  80, 24, 6, WP_BEAM,          0},
+        {"rGuy1 S(1,2) Mid",       0, 1120, 1560, 1270, 1630, 1180, 1615,  860, 1300, 1600, 1740,  80, 16, 6, WP_BEAM,          0},
+        {"rGuy1 S(1,2)->S(0,2)",   0,  720, 1330,  860, 1440,  780, 1390,  680, 1270, 1320, 1740, 100, 20, 6, WP_BEAM,          0},
+        {"rGuy1 S(0,2) Safe",      0,  770, 1410,  795, 1435,  782, 1431,  720, 1270,  880, 1460,  40, 16, 6, WP_BEAM,          0},
+        {"rGuy1 WaitSnifitF",      0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 120,  1, 4, WP_WAIT_FIRST_SPIKE, 3},
+        {"rGuy1 S(0,2) Over512D",  0,  360, 1290,  495, 1465,  420, 1485,  310, 1270,  810, 1620,  30, 24, 6, WP_BEAM,          0},
+        {"Enter rKraidgiefLair",   3,    0,    0, 6400, 1824,  400, 1820,  320, 1270,  520, 1860,  40, 20, 6, WP_BEAM,          2},
+        // 21a. rKraidgiefLair S(0,0): wait safely in empty right column (x=512..544) while Tetris stacks to y=192, then climb & escape!
+        {"Kraid S(0,0) SafeCol2",  3,  524,  540,  540,  575,  530,  567,  220,    0,  550,  580,  40, 12, 6, WP_BEAM,          0},
+        {"Kraid S(0,0) WaitTet1B", 3,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 200,  1, 4, WP_WAIT_FIRST_SPIKE, 5},
+        {"Kraid S(0,0) HopCol6",   3,  360,  380,  430,  520,  395,  470,  320,  350,  550,  580,  40, 16, 6, WP_BEAM,          0},
+        {"Kraid S(0,0) WaitClear", 3,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,  60,  1, 4, WP_WAIT_FIRST_SPIKE, 6},
+        {"Kraid S(0,0) BackCol9",  3,  524,  540,  540,  575,  530,  567,  400,  350,  550,  580,  40, 12, 6, WP_BEAM,          0},
+        {"Kraid S(0,0) Wait850",   3,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 100,  1, 4, WP_WAIT_FIRST_SPIKE, 7},
+        {"Kraid S(0,0) OverCol6",  3,  380,  300,  446,  415,  420,  330,  360,  240,  550,  580,  55, 16, 6, WP_BEAM,          0},
+        {"Kraid S(0,0) ToCol0",    3,  230,  360,  252,  415,  240,  407,  220,  280,  460,  580,  50, 16, 6, WP_BEAM,          0},
+        {"Kraid S(0,0) HugLeft",   3,  230,  360,  244,  415,  236,  407,  220,  340,  260,  430,  10, 12, 6, WP_BEAM,          0},
+        {"Kraid S(0,0) Wait1760",  3,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 200,  1, 4, WP_WAIT_FIRST_SPIKE, 8},
+        {"Kraid S(0,0) Climb1R",   3,  460,  310,  505,  350,  485,  343,  220,  260,  520,  450,  40, 16, 6, WP_BEAM,          0},
+        {"Kraid S(0,0) WaitTet2",  3,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 100,  1, 4, WP_WAIT_FIRST_SPIKE, 4},
+        {"Kraid S(0,0) Climb2",    3,  384,  150,  450,  190,  420,  183,  220,  120,  550,  380,  60, 20, 6, WP_BEAM,          0},
+        {"Kraid S(0,0) Exit",      3,  545,   50,  640,   92,  580,   80,  350,    0,  660,  220,  35, 20, 6, WP_BEAM,          0},
+        {"Kraid S(0,0)->S(1,0)",   3,  810,   50,  960,  150,  860,   85,  530,   40,  980,  260,  40, 12, 6, WP_BEAM,          0},
+        // 21b. rKraidgiefLair S(1,0): drop to floor, cross FlyingSpike, walljump up x=1216, drop into S(2,0)
+        {"Kraid S(1,0) Floor",     3,  980,  440, 1060,  540, 1030,  470,  800,   40, 1120,  560,  60, 16, 6, WP_BEAM,          0},
+        {"Kraid S(1,0) WallBase",  3, 1220,  320, 1300,  412, 1260,  380,  970,  260, 1360,  550,  80, 20, 6, WP_BEAM,          0},
+        {"Kraid S(1,0) OverSpk",   3, 1410,   80, 1520,  240, 1460,  140, 1200,   40, 1560,  430,  80, 24, 6, WP_BEAM,          0},
+        {"Kraid S(1,0)->S(2,0)",   3, 1610,  480, 1710,  570, 1650,  535, 1380,   80, 1740,  580,  60, 16, 6, WP_BEAM,          0},
+        // 21c. rKraidgiefLair S(2,0): jump spikes, trigger WheelTrap (1888), climb D-stairs (2240,448)->(2368,288) into S(3,0)!
+        {"Kraid S(2,0) MidFloor",  3, 1980,  460, 2120,  575, 2040,  455, 1600,  340, 2240,  580,  60, 20, 6, WP_BEAM,          0},
+        {"Kraid S(2,0) Stair1",    3, 2235,  390, 2310,  446, 2265,  438, 1950,  320, 2340,  580,  50, 16, 6, WP_BEAM,          0},
+        {"Kraid S(2,0)->S(3,0)",   3, 2410,  200, 2540,  380, 2460,  260, 2200,  140, 2600,  460,  60, 16, 6, WP_BEAM,          0},
+        // 21d. rKraidgiefLair S(3,0): cross D-bridge (y=480) ahead of WheelTrap, climb WalljumpL (2944) + WalljumpR (3076) into S(4,0)
+        {"Kraid S(3,0) Bridge",    3, 2860,  420, 2945,  478, 2910,  465, 2400,  180, 2960,  540,  60, 16, 6, WP_BEAM,          0},
+        {"Kraid S(3,0) ClimbW",    3, 2970,  180, 3070,  310, 3010,  240, 2830,   80, 3100,  490,  80, 20, 6, WP_BEAM,          0},
+        {"Kraid S(3,0) TopLedge",  3, 3090,   60, 3260,  126, 3150,  110, 2940,   40, 3280,  420,  80, 24, 6, WP_BEAM,          0},
+        {"Kraid S(3,0)->S(4,0)",   3, 3490,  240, 3580,  360, 3520,  290, 3080,   40, 3600,  420,  80, 20, 6, WP_BEAM,          0},
+        // 21e. rKraidgiefLair S(4,0): climb walljump chimney (3456..3744) through y=224 tunnel at x=3744 -> enter S(5,0)
+        {"Kraid S(4,0) Chimney",   3, 3645,  260, 3740,  360, 3700,  290, 3480,  220, 3750,  560,  80, 20, 6, WP_BEAM,          0},
+        {"Kraid S(4,0) Under115",  3, 3715,  260, 3742,  350, 3732,  300, 3620,  220, 3750,  420,  40, 20, 6, WP_BEAM,          0},
+        {"Kraid S(4,0) OverSpk",   3, 3790,  160, 3960,  254, 3860,  210, 3680,  150, 4000,  420,  90, 24, 6, WP_BEAM,          0},
+        {"Kraid S(4,0)->S(5,0)",   3, 4020,  120, 4180,  340, 4080,  240, 3780,   40, 4220,  420,  60, 16, 6, WP_BEAM,          0},
+        // 21f. rKraidgiefLair S(5,0): cross D-bridge (y=512) ahead of WheelTrap, hide in L/R alcove (4640..4768), wait for WheelTrap to smash DD wall -> S(6,0)
+        {"Kraid S(5,0) Bridge",    3, 4560,  450, 4645,  510, 4610,  495, 4000,  120, 4680,  540,  80, 16, 6, WP_BEAM,          0},
+        {"Kraid S(5,0) Alcove",    3, 4670,  240, 4765,  330, 4680,  280, 4560,  210, 4770,  520,  90, 24, 6, WP_BEAM,          0},
+        {"Kraid S(5,0) WaitWhl2",  3,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 500,  1, 4, WP_WAIT_FIRST_SPIKE, 9},
+        {"Kraid S(5,0)->S(6,0)",   3, 4840,  460, 5050,  575, 4960,  560, 4640,  220, 5080,  580,  80, 20, 6, WP_BEAM,          0},
+        // 21g. rKraidgiefLair S(6,0) -> S(6,1): hop ^.^ (5120..5216) then sprint straight down shaft & over ^ (5472,896) past FallingCave
+        {"Kraid S(6,0) OverSpk2",  3, 5225,  400, 5310,  570, 5260,  430, 4820,  360, 5320,  580,  80, 20, 6, WP_BEAM,          0},
+        // 21h. rKraidgiefLair S(6,1): sprint straight down shaft past FallingCave & over ^ (5472,896) -> drop tx=173 hole -> left under overhang -> climb L(5088)/R(5216) -> cross left -> drop tx=155 -> tx=157 chute -> S(6,2)
+        {"Kraid S(6,1) TopR",      3, 5504,  840, 5565,  926, 5530,  880, 5210,  380, 5575,  935,  30, 28, 6, WP_BEAM,          0},
+        {"Kraid S(6,1) HoleR",     3, 5440,  995, 5570, 1055, 5552, 1040, 5480,  830, 5590, 1060,  60, 20, 6, WP_BEAM,          0},
+        {"Kraid S(6,1) LowL",      3, 5120,  960, 5215, 1055, 5160, 1030, 5100,  940, 5580, 1060,  80, 16, 6, WP_BEAM,          0},
+        {"Kraid S(6,1) ClimbM",    3, 5100,  630, 5200,  705, 5130,  665, 5080,  620, 5250, 1060, 100, 24, 6, WP_BEAM,          0},
+        {"Kraid S(6,1) LeftTop",   3, 4940,  640, 5020,  780, 4976,  720, 4880,  620, 5200,  820,  60, 20, 6, WP_BEAM,          0},
+        {"Kraid S(6,1) DropMid",   3, 5020,  920, 5058, 1020, 5040,  960, 4890,  640, 5070, 1040,  80, 20, 6, WP_BEAM,          0},
+        {"Kraid S(6,1)->S(6,2)",   3, 4995, 1320, 5060, 1460, 5030, 1380, 4985,  920, 5070, 1500,  80, 20, 6, WP_BEAM,          0},
+        // 21i. rKraidgiefLair S(6,2): drop under L(5056,1472) onto R(5152,1536) -> climb right shaft -> drop into warp (5248,1824) -> rKraidgiefBoss (room 11)
+        {"Kraid S(6,2) UnderL2",   3, 5130, 1525, 5155, 1575, 5148, 1545, 4990, 1300, 5165, 1620,  60, 24, 6, WP_BEAM,          0},
+        {"Kraid S(6,2) ShaftR",    3, 5160, 1280, 5320, 1370, 5240, 1320, 5050, 1250, 5380, 1620, 100, 24, 6, WP_BEAM,          0},
+        {"Enter rKraidgiefBoss",  11,    0,    0, 1600, 1216, 5300, 1820, 5160, 1240, 5420, 1860,  80, 16, 6, WP_BEAM,          0},
+        // 22. Kraidgief Boss fight (handed off to BossRushBot -> warps to rMegaman room 1 at 32,400)
+        {"Kraidgief Defeated",    11,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_BOSS_BOT,      ORB_KRAIDGIEF},
     };
     static const int kNumWaypoints = int(sizeof(kWaypoints) / sizeof(kWaypoints[0]));
 
@@ -566,6 +732,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         bool ok = false;
         if (wp.kind == WP_BOSS_BOT) ok = solve_boss_with_bot(*eng, tas, wp);
         else if (wp.kind == WP_WAIT_ELEVATOR) ok = solve_wait_elevator(*eng, tas, wp);
+        else if (wp.kind == WP_WAIT_FIRST_SPIKE && wp.target_orb != 99) ok = solve_wait_first_spike(*eng, tas, wp);
         else ok = solve_waypoint_beam(*eng, tas, wp);
         if (!ok) {
             // Save partial script for easy debugging
@@ -616,7 +783,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
                       std::fabs(replay->player().y - expected_y) < 0.01f);
     if (replay->deaths() != 0 || replay->boss_orbs() != expected_orbs ||
         !(replay->boss_orbs() & ORB_TYSON) || !(replay->boss_orbs() & ORB_BIRDO) ||
-        !(replay->boss_orbs() & ORB_DRACULA) || !exact_pos) {
+        !(replay->boss_orbs() & ORB_DRACULA) || !(replay->boss_orbs() & ORB_KRAIDGIEF) || !exact_pos) {
         std::fprintf(stderr,
                      "FAIL: Story TAS replay desynced (deaths=%d orbs=0x%02x got=(%.2f,%.2f) exp=(%.2f,%.2f))\n",
                      replay->deaths(), unsigned(replay->boss_orbs()),

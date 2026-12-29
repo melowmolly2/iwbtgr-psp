@@ -213,6 +213,7 @@ public:
     uint16_t boss_orbs() const { return boss_orbs_; }
     const RoomAsset& current_room() const { return room_asset_; }
     int active_enemy_bullets() const;
+    const EnemyBullet* enemy_bullets() const { return enemy_bullets_; }
     bool tile_alive(size_t idx) const { return idx < tile_alive_.size() && tile_alive_[idx]; }
 
     void start_new_game(int difficulty);

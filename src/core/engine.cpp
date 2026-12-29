@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "tetris_data.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -38,7 +39,8 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     spr_sliding_ = assets_.find_sprite("sprPlayerSliding");
     spr_bow_ = assets_.find_sprite("sprBow");
     spr_bullet_ = assets_.find_sprite("sprBullet");
-    spr_snifit_bullet_ = assets_.find_sprite("sprSnifitBullet");
+    spr_snifit_bullet_ = assets_.find_sprite("sprBulletBill");
+    if (spr_snifit_bullet_ < 0) spr_snifit_bullet_ = assets_.find_sprite("sprSnifitBullet");
     spr_cherry_ = assets_.find_sprite("sprCherry");
     spr_fireball_ = assets_.find_sprite("sprBowserFireClassic");
     spr_tyson_walk_ = assets_.find_sprite("sprTysonWalk");
@@ -171,6 +173,8 @@ bool GameEngine::load_room_by_id(int room_id) {
     } else if (room_id == 1) {
         extra_sprs.push_back(spr_dumb_bugz_);
         extra_sprs.push_back(spr_quick_laser_);
+        extra_sprs.push_back(spr_block_);
+    } else if (room_id == 3) {
         extra_sprs.push_back(spr_block_);
     } else if (room_id == 4) {
         extra_sprs.push_back(spr_bird_);
@@ -354,6 +358,10 @@ void GameEngine::reset_room_instances() {
             // FallStair (rCastlevania): solid until player stands on it, then shakes 20f and falls
             inst.flags |= (FLAG_SOLID | FLAG_BLOCK);
         }
+        if (current_room_id_ == 6 && inst.hex_id == 0x0027E842u && (boss_orbs_ & ORB_DRACULA)) {
+            // FactoryCeiling stays destroyed on return after Dracula is defeated
+            inst.exists = false;
+        }
         if (inst.obj_type == OBJ_DELICIOUS_FRUIT) inst.image_speed = 0.2f; // mmf_animspeed(20)
         if (inst.obj_type == OBJ_FIRST_ROOM_BARRIER) {
             inst.sprite_id = int16_t(spr_first_room_barrier_);
@@ -425,6 +433,17 @@ void GameEngine::reset_room_instances() {
             } else {
                 inst.flags |= FLAG_SOLID;
             }
+        }
+        if (current_room_id_ == 3 && inst.hex_id == 0x003065DAu) {
+            // rKraidgiefLair tetrisController.gml: timer starts at -15, next=l(4)
+            inst.timer = -15;
+            inst.sub_state = 0;
+            inst.phase = 4;     // next piece type (l)
+            inst.param_i = 0;   // active piece type (0=none)
+            inst.hp = 0;        // active piece angle (0..3)
+            inst.warp_x = 384.0f;
+            inst.warp_y = 32.0f;
+            inst.flags &= ~FLAG_VISIBLE;
         }
         if (inst.obj_type == OBJ_TYSON) {
             if (boss_orbs_ & ORB_TYSON) {
@@ -2278,6 +2297,18 @@ void GameEngine::step_enemy_bullets() {
         if (player_.alive && b.sprite_id >= 0) {
             CollBody bb = {b.x, b.y, 1.0f, 1.0f, b.sprite_id, int(b.image_index)};
             if (bodies_collide(assets_, pb, bb)) {
+                // Non-aggressive SnifitBullet (rGuy1 S(0,2)): bounce Kid up (SnifitBullet.gml)
+                if (current_room_id_ == 0 && b.sprite_id == spr_snifit_bullet_ &&
+                    b.vspeed == 0.0f && b.hspeed > 0.0f && b.hspeed < 3.5f) {
+                    b.hspeed = 0.0f;
+                    b.vspeed = 2.5f;
+                    b.angle = 270.0f;
+                    player_.djump = true;
+                    player_.vspeed = -8.5f;
+                    player_.on_platform = false;
+                    plat_play_sfx("tysonhitted");
+                    continue;
+                }
                 kill_player();
                 return;
             }
@@ -3193,6 +3224,208 @@ void GameEngine::step_instances() {
                 inst.vspeed = 7.5f;
             }
             ++inst.timer;
+        }
+
+        // rKraidgiefLair gimmicks (room 3): tetrisController, FlyingSpike, WheelTrap, FunnySpikeMan
+        if (current_room_id_ == 3) {
+            if (inst.hex_id == 0x003065DAu) {
+                // tetrisController.gml: full 249-tick deterministic Tetris sequence
+                if (cam_x_ > 0.0f) {
+                    if (inst.timer > 0) {
+                        queue_spawn_object(OBJ_BLOCK, 763.0f, 64.0f);
+                    }
+                    destroy_instance(inst);
+                } else {
+                    int t_now = inst.timer;
+                    if (inst.timer < 3000) ++inst.timer;
+                    int ev_idx = inst.sub_state;
+                    while (ev_idx < kNumTetrisEvts && kTetrisEvts[ev_idx].t < t_now) ++ev_idx;
+                    if (ev_idx < kNumTetrisEvts && kTetrisEvts[ev_idx].t == t_now) {
+                        const TetrisEvt& ev = kTetrisEvts[ev_idx];
+                        inst.sub_state = ev_idx + 1;
+                        auto tet_offsets = [](int type, int ang, float out[4][2]) {
+                            static const float kL0[4][2] = {{-32,-64},{-32,-32},{-32,0},{0,0}};
+                            static const float kL1[4][2] = {{32,-32},{0,-32},{-32,-32},{-32,0}};
+                            static const float kL2[4][2] = {{-32,-64},{0,-64},{0,-32},{0,0}};
+                            static const float kZ0[4][2] = {{0,-32},{0,0},{-32,0},{-32,32}};
+                            static const float kZ1[4][2] = {{-64,0},{-32,0},{-32,32},{0,32}};
+                            static const float kT0[4][2] = {{-32,-32},{-32,0},{0,0},{-32,32}};
+                            static const float kT1[4][2] = {{-64,0},{-32,0},{-32,32},{0,0}};
+                            static const float kT2[4][2] = {{-32,-32},{-32,0},{-64,0},{-32,32}};
+                            static const float kT3[4][2] = {{-64,0},{-32,0},{-32,-32},{0,0}};
+                            static const float kJ0[4][2] = {{0,-64},{0,-32},{-32,0},{0,0}};
+                            static const float kJ1[4][2] = {{-64,-32},{-64,0},{-32,0},{0,0}};
+                            static const float kJ2[4][2] = {{0,-64},{-32,-64},{-32,-32},{-32,0}};
+                            static const float kI0[4][2] = {{0,-64},{0,-32},{0,0},{0,32}};
+                            static const float kI1[4][2] = {{-64,-32},{-32,-32},{0,-32},{32,-32}};
+                            static const float kO0[4][2] = {{-32,-32},{0,-32},{-32,0},{0,0}};
+                            static const float kS0[4][2] = {{-32,-32},{-32,0},{0,0},{0,32}};
+                            const float (*src)[2] = kO0;
+                            if (type == 4) src = (ang == 1) ? kL1 : ((ang == 2) ? kL2 : kL0);
+                            else if (type == 7) src = (ang == 1) ? kZ1 : kZ0;
+                            else if (type == 2) src = (ang == 1) ? kT1 : ((ang == 2) ? kT2 : ((ang == 3) ? kT3 : kT0));
+                            else if (type == 5) src = (ang == 1) ? kJ1 : ((ang == 2) ? kJ2 : kJ0);
+                            else if (type == 1) src = (ang == 1) ? kI1 : kI0;
+                            else if (type == 6) src = kO0;
+                            else if (type == 3) src = kS0;
+                            for (int q = 0; q < 4; ++q) { out[q][0] = src[q][0]; out[q][1] = src[q][1]; }
+                        };
+                        bool moved_or_rot = false;
+                        if (inst.param_i > 0 && (ev.dx != 0 || ev.dy != 0)) {
+                            inst.warp_x += float(ev.dx) * 32.0f;
+                            inst.warp_y += float(ev.dy) * 32.0f;
+                            moved_or_rot = true;
+                        }
+                        if (inst.param_i > 0 && ev.rot != 0) {
+                            inst.hp = (inst.hp + (ev.rot > 0 ? 1 : 3)) & 3;
+                            moved_or_rot = true;
+                        }
+                        if (moved_or_rot) {
+                            float offs[4][2];
+                            tet_offsets(inst.param_i, inst.hp, offs);
+                            for (size_t k = 0; k < instances_.size(); ++k) {
+                                if (instances_[k].exists &&
+                                    instances_[k].hex_id >= 0x7E700001u &&
+                                    instances_[k].hex_id <= 0x7E700004u) {
+                                    int qi = int(instances_[k].hex_id - 0x7E700001u);
+                                    instances_[k].x = inst.warp_x + offs[qi][0];
+                                    instances_[k].y = inst.warp_y + offs[qi][1];
+                                    if (player_.alive && spr_block_ >= 0) {
+                                        CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
+                                        CollBody bb = {instances_[k].x, instances_[k].y, 1.0f, 1.0f, spr_block_, 0};
+                                        if (bodies_collide(assets_, pb, bb)) kill_player();
+                                    }
+                                }
+                            }
+                        }
+                        if (ev.clear > 0) {
+                            float shift_y = float(ev.clear) * 32.0f;
+                            for (size_t k = 0; k < instances_.size(); ++k) {
+                                if (instances_[k].exists && instances_[k].hex_id == 0x7E710000u) {
+                                    instances_[k].y += shift_y;
+                                    if (instances_[k].y >= 576.0f) destroy_instance(instances_[k]);
+                                }
+                            }
+                        }
+                        if (ev.next_type > 0) {
+                            // Lock previous active piece's blocks permanently
+                            for (size_t k = 0; k < instances_.size(); ++k) {
+                                if (instances_[k].exists &&
+                                    instances_[k].hex_id >= 0x7E700001u &&
+                                    instances_[k].hex_id <= 0x7E700004u) {
+                                    instances_[k].hex_id = 0x7E710000u;
+                                }
+                            }
+                            int cur_type = inst.phase;
+                            inst.phase = ev.next_type;
+                            if (cur_type >= 1 && cur_type <= 7) {
+                                inst.param_i = int16_t(cur_type);
+                                inst.hp = 0;
+                                inst.warp_x = 384.0f;
+                                inst.warp_y = 32.0f;
+                                float offs[4][2];
+                                tet_offsets(cur_type, 0, offs);
+                                // Do not use `inst` reference after push_back below
+                                for (int ti = 0; ti < 4; ++ti) {
+                                    RuntimeInstance tb;
+                                    std::memset(&tb, 0, sizeof(tb));
+                                    tb.hex_id = 0x7E700001u + uint32_t(ti);
+                                    tb.obj_type = OBJ_BLOCK;
+                                    tb.sprite_id = int16_t(spr_block_);
+                                    tb.mask_id = -1;
+                                    tb.flags = FLAG_SOLID | FLAG_VISIBLE;
+                                    tb.x = tb.xstart = 384.0f + offs[ti][0];
+                                    tb.y = tb.ystart = 32.0f + offs[ti][1];
+                                    tb.xscale = 1.0f;
+                                    tb.yscale = 1.0f;
+                                    tb.exists = true;
+                                    instances_.push_back(tb);
+                                    if (player_.alive && spr_block_ >= 0) {
+                                        CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
+                                        CollBody bb = {tb.x, tb.y, 1.0f, 1.0f, spr_block_, 0};
+                                        if (bodies_collide(assets_, pb, bb)) kill_player();
+                                    }
+                                }
+                                continue;
+                            } else {
+                                inst.param_i = 0;
+                            }
+                        }
+                    }
+                }
+            }
+            if (inst.hex_id == 0x003014E9u && inst.active) {
+                // FlyingSpike.gml: rises from y=512 to 334 at mmf_speed(50) = 6.25 px/f
+                inst.y = std::max(334.0f, inst.y - 6.25f);
+            }
+            if (inst.hex_id == 0x00339AB8u) {
+                // WheelTrap.gml: rotates -3.6/f to -90, pauses 25f, then rolls right at 1.75 px/f
+                if (inst.active && inst.sub_state == 0) {
+                    inst.sub_state = 1;
+                    inst.timer = 0;
+                }
+                if (inst.sub_state == 1) {
+                    inst.angle = std::max(-90.0f, inst.angle - 3.6f);
+                    if (inst.angle <= -90.0f) {
+                        inst.angle = -90.0f;
+                        inst.sub_state = 2;
+                        inst.timer = 0;
+                    }
+                } else if (inst.sub_state == 2) {
+                    if (++inst.timer > 25) inst.sub_state = 3;
+                } else if (inst.sub_state == 3) {
+                    inst.hspeed = 1.75f; // mmf_speed(14)
+                }
+                if (inst.sub_state == 3 || (inst.angle > -20.0f && inst.angle < 0.0f)) {
+                    for (size_t k = 0; k < instances_.size(); ++k) {
+                        RuntimeInstance& o = instances_[k];
+                        if (!o.exists) continue;
+                        if (o.obj_type == OBJ_BLOCK_TRAP_DESTRUCTIBLE) {
+                            if (o.x < inst.x + 24.0f && o.x + 32.0f > inst.x - 24.0f &&
+                                o.y >= 360.0f && o.y <= 576.0f) {
+                                if (std::fabs(o.x - 2944.0f) < 4.0f) {
+                                    for (size_t s = 0; s < instances_.size(); ++s) {
+                                        if (instances_[s].exists && instances_[s].hex_id == 0x0035E7AEu) {
+                                            destroy_instance(instances_[s]);
+                                        }
+                                    }
+                                }
+                                destroy_instance(o);
+                            }
+                        } else if (o.obj_type == OBJ_DELICIOUS_FRUIT && !o.active &&
+                                   o.hex_id != 0x003C301Bu && o.hex_id != 0x003E3951u &&
+                                   o.hex_id != 0x0016FA5Au && o.hex_id != 0x003CAAF7u &&
+                                   o.hex_id != 0x002F8208u) {
+                            if (o.x < inst.x + 28.0f && o.x > inst.x - 28.0f &&
+                                o.y >= 380.0f && o.y <= 576.0f) {
+                                o.active = true;
+                                float dx = player_.x - o.x;
+                                float dy = player_.y - o.y;
+                                float len = std::sqrt(dx * dx + dy * dy);
+                                if (len > 0.001f) {
+                                    o.hspeed = (dx / len) * 7.5f; // mmf_speed(60)
+                                    o.vspeed = (dy / len) * 7.5f;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (inst.hex_id == 0x0019A60Du && player_.alive) {
+                // FunnySpikeMan.gml: trigger 00121707 (4896..5150, 1600..1822) sets in_range
+                bool in_rng = (player_.x >= 4896.0f && player_.x <= 5150.0f &&
+                               player_.y >= 1600.0f && player_.y <= 1822.0f);
+                if (in_rng) {
+                    if (inst.timer < 10) {
+                        ++inst.timer;
+                    } else {
+                        if (player_.x < inst.x) inst.x = std::max(4880.0f, inst.x - 4.0f);
+                        else if (player_.x > inst.x) inst.x = std::min(5104.0f, inst.x + 4.0f);
+                    }
+                } else if (inst.timer > 0) {
+                    --inst.timer;
+                }
+            }
         }
 
         // FallingBlockTrap shakes and drops at frame 40
