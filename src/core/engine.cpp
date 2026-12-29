@@ -700,7 +700,8 @@ void GameEngine::reset_room_instances() {
             inst.timer = -int(inst.warp_y);
         }
         if (inst.obj_type == OBJ_QUICK_LASER_TIMER) {
-            inst.active = true;
+            inst.active = false;
+            inst.xscale = 2.0f;
             inst.timer = 0;
             inst.sub_state = 1;
         }
@@ -3624,19 +3625,68 @@ void GameEngine::step_instances() {
             if (--inst.timer <= 0) destroy_instance(inst);
         }
 
-        // QuickLaserTimer fires QuickLaser beams in exact GM8.2 sequence
-        if (inst.obj_type == OBJ_QUICK_LASER_TIMER && inst.active) {
-            static const int laser_sched[7] = {10, 140, 200, 210, 350, 400, 590};
-            ++inst.timer;
-            if (inst.sub_state >= 1 && inst.sub_state <= 7 && inst.timer >= laser_sched[inst.sub_state - 1]) {
-                for (size_t k = 0; k < instances_.size(); ++k) {
-                    if (instances_[k].exists && instances_[k].obj_type == OBJ_QUICK_LASER &&
-                        instances_[k].param_i == inst.sub_state) {
-                        instances_[k].active = true;
-                    }
+        // QuickLaserTimer activates on player contact, then fires QuickLaser beams in exact GM8.2 sequence
+        if (inst.obj_type == OBJ_QUICK_LASER_TIMER) {
+            if (!inst.active && player_.alive) {
+                if (player_.x + 5.0f >= inst.x && player_.x - 5.0f <= inst.x + 32.0f * inst.xscale &&
+                    player_.y + 9.0f >= inst.y && player_.y - 12.0f <= inst.y + 32.0f * inst.yscale) {
+                    inst.active = true;
                 }
-                ++inst.sub_state;
-                if (inst.sub_state >= 8) destroy_instance(inst);
+            }
+            if (inst.active) {
+                static const int laser_sched[7] = {10, 140, 200, 210, 350, 400, 590};
+                ++inst.timer;
+                if (inst.sub_state >= 1 && inst.sub_state <= 7 && inst.timer >= laser_sched[inst.sub_state - 1]) {
+                    for (size_t k = 0; k < instances_.size(); ++k) {
+                        if (instances_[k].exists && instances_[k].obj_type == OBJ_QUICK_LASER &&
+                            instances_[k].param_i == inst.sub_state) {
+                            instances_[k].active = true;
+                        }
+                    }
+                    ++inst.sub_state;
+                    if (inst.sub_state >= 8) destroy_instance(inst);
+                }
+            }
+        }
+
+        // FactoryPlatform.gml: starts moving up (-2) or down (+2) when Kid stands on it
+        if (inst.obj_type == OBJ_FACTORY_PLATFORM) {
+            if (!inst.active && player_.alive && player_.on_platform) {
+                float pw = 32.0f * std::fabs(inst.xscale);
+                if (std::fabs((player_.y + 9.0f) - inst.y) <= 4.0f &&
+                    player_.x + 6.0f >= inst.x && player_.x - 6.0f <= inst.x + pw) {
+                    bool is_up = (inst.hex_id == 0x0009B50Cu || inst.hex_id == 0x001B47F8u ||
+                                  inst.hex_id == 0x003C6EE7u || inst.hex_id == 0x003AA194u ||
+                                  inst.hex_id == 0x00001510u || inst.hex_id == 0x002275AFu ||
+                                  inst.hex_id == 0x000B2EDBu || inst.hex_id == 0x003A20F2u ||
+                                  inst.hex_id == 0x003C535Cu || inst.hex_id == 0x001E3683u ||
+                                  inst.hex_id == 0x002AF8E8u || inst.hex_id == 0x003C8D9Bu);
+                    inst.active = true;
+                    inst.vspeed = is_up ? -2.0f : 2.0f;
+                }
+            }
+            if (inst.active && (inst.y > cam_y_ + float(VIRTUAL_H) || inst.y < cam_y_ - 32.0f)) {
+                destroy_instance(inst);
+            }
+        }
+
+        // rMegaman HammerTrigger (00175430) & Hammer (002975DB)
+        if (current_room_id_ == 1) {
+            if (inst.hex_id == 0x00175430u && player_.alive) {
+                if (player_.x + 6.0f >= inst.x && player_.x - 6.0f <= inst.x + 32.0f &&
+                    player_.y + 9.0f >= inst.y - 32.0f && player_.y - 12.0f <= inst.y + 32.0f) {
+                    for (size_t k = 0; k < instances_.size(); ++k) {
+                        if (instances_[k].exists && instances_[k].hex_id == 0x002975DBu) {
+                            instances_[k].vspeed = 6.25f; // mmf_speed(50)
+                        }
+                    }
+                    destroy_instance(inst);
+                }
+            }
+            if (inst.hex_id == 0x002975DBu && inst.vspeed > 0.0f && inst.y >= 927.0f) {
+                inst.y = 927.0f;
+                inst.vspeed = 0.0f;
+                inst.flags = (inst.flags & ~FLAG_KILLER) | FLAG_SOLID | FLAG_BLOCK;
             }
         }
 

@@ -353,7 +353,10 @@ static bool solve_wait_first_spike(GameEngine& eng, TasRunner& tas, const Solver
         }
         const RuntimeInstance* sp = eng.find_instance_by_hex(0x0024B048u);
         bool done = false;
-        if (wp.target_orb == 9) {
+        if (wp.target_orb == 10) {
+            const RuntimeInstance* mp = eng.find_instance_by_hex(0x00225927u);
+            done = (mp && mp->exists && mp->x >= 2200.0f && mp->hspeed < 0.0f);
+        } else if (wp.target_orb == 9) {
             const RuntimeInstance* wt = eng.find_instance_by_hex(0x00339AB8u);
             done = (wt && wt->exists && wt->x > 5240.0f);
         } else if (wp.target_orb >= 4 && wp.target_orb <= 8) {
@@ -672,6 +675,29 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Enter rKraidgiefBoss",  11,    0,    0, 1600, 1216, 5300, 1820, 5160, 1240, 5420, 1860,  80, 16, 6, WP_BEAM,          0},
         // 22. Kraidgief Boss fight (handed off to BossRushBot -> warps to rMegaman room 1 at 32,400)
         {"Kraidgief Defeated",    11,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_BOSS_BOT,      ORB_KRAIDGIEF},
+        // 23a. rMegaman S(0,0) -> S(1,0) -> S(2,0) (QuickLaser) -> S(2,1) -> rBowserBoss (room 10)
+        {"Mega S(0,0) Entry",      1,  280,  200,  380,  286,  330,  250,    0,  170,  400,  415,  80, 20, 6, WP_BEAM,          0},
+        {"Mega S(0,0) Plat1",      1,  530,  180,  620,  260,  560,  230,  260,   60,  650,  540,  80, 20, 6, WP_SHOOT_BEAM,    0},
+        {"Mega S(0,0) Plat2",      1,  630,   80,  690,  126,  656,  118,  520,   50,  760,  340,  60, 24, 6, WP_SHOOT_BEAM,    0},
+        {"Mega S(0,0)->S(1,0)",    1,  820,  140,  890,  365,  848,  330,  620,   60,  930,  540,  90, 24, 6, WP_SHOOT_BEAM,    0},
+        {"Mega S(1,0) Pillar1B",   1, 1032,  140, 1140,  360, 1060,  220,  780,  120, 1160,  540,  90, 24, 6, WP_SHOOT_BEAM,    0},
+        {"Mega S(1,0) MidGap",     1, 1210,  330, 1320,  445, 1260,  390,  980,  140, 1340,  540,  90, 24, 6, WP_SHOOT_BEAM,    0},
+        {"Mega S(1,0) ClimbR2",    1, 1344,   70, 1440,  154, 1365,  140, 1180,   60, 1500,  540, 100, 24, 6, WP_SHOOT_BEAM,    0},
+        {"Mega S(1,0) LedgeR",     1, 1575,  110, 1685,  158, 1640,  148, 1320,   65, 1700,  220,  60, 24, 6, WP_SHOOT_BEAM,    0},
+        {"Mega S(1,0)->S(2,0)",    1, 1732,   60, 1800,  210, 1760,  120, 1560,   30, 1820,  220,  60, 20, 6, WP_SHOOT_BEAM,    0},
+        // 23b. rMegaman S(2,0) QuickLaser maze: right along y=224 -> drop x=2336 -> left along y=320 -> drop x=1824 -> right along y=448 -> drop x=2350 into S(2,1)
+        {"Mega S(2,0) QL1",        1, 2295,  250, 2365,  315, 2335,  290, 1700,   30, 2380,  340, 100, 20, 6, WP_SHOOT_BEAM,    0},
+        {"Mega S(2,0) QL2",        1, 1790,  345, 1860,  440, 1825,  390, 1770,  240, 2380,  460, 100, 20, 6, WP_BEAM,          0},
+        {"Mega S(2,0)->S(2,1)",    1, 2325,  620, 2370,  730, 2350,  680, 1780,  340, 2380,  750, 120, 20, 6, WP_BEAM,          0},
+        // 23c. rMegaman S(2,1): wait on ledge for movingPlatform (00225927) -> ride left -> cross lower platforms -> Hammer -> warp (2400,960) -> rBowserBoss (room 10)
+        {"Mega S(2,1) LedgeR",     1, 2310,  710, 2365,  732, 2335,  725, 2290,  610, 2375,  740,  40, 16, 6, WP_BEAM,          0},
+        {"Mega S(2,1) WaitP1",     1,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 120,  1, 4, WP_WAIT_FIRST_SPIKE, 10},
+        {"Mega S(2,1) TopL",       1, 1790,  700, 1890,  890, 1830,  780, 1760,  620, 2380,  900, 120, 24, 6, WP_BEAM,          0},
+        {"Mega S(2,1) LowL",       1, 1790,  980, 1920, 1080, 1860, 1030, 1760,  660, 2000, 1140,  80, 24, 6, WP_BEAM,          0},
+        {"Mega S(2,1) LowM",       1, 2040,  960, 2220, 1080, 2140, 1030, 1780,  920, 2260, 1140, 100, 24, 6, WP_BEAM,          0},
+        {"Enter rBowserBoss",     10,    0,    0, 1600,  608, 2400,  990, 2020,  900, 2420, 1140, 100, 24, 6, WP_BEAM,          0},
+        // 24. Bowser Boss fight (handed off to BossRushBot -> warps to rBowserBoss (832,496) with ORB_BOWSER)
+        {"Bowser Defeated",       10,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_BOSS_BOT,      ORB_BOWSER},
     };
     static const int kNumWaypoints = int(sizeof(kWaypoints) / sizeof(kWaypoints[0]));
 
@@ -783,7 +809,8 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
                       std::fabs(replay->player().y - expected_y) < 0.01f);
     if (replay->deaths() != 0 || replay->boss_orbs() != expected_orbs ||
         !(replay->boss_orbs() & ORB_TYSON) || !(replay->boss_orbs() & ORB_BIRDO) ||
-        !(replay->boss_orbs() & ORB_DRACULA) || !(replay->boss_orbs() & ORB_KRAIDGIEF) || !exact_pos) {
+        !(replay->boss_orbs() & ORB_DRACULA) || !(replay->boss_orbs() & ORB_KRAIDGIEF) ||
+        !(replay->boss_orbs() & ORB_BOWSER) || !exact_pos) {
         std::fprintf(stderr,
                      "FAIL: Story TAS replay desynced (deaths=%d orbs=0x%02x got=(%.2f,%.2f) exp=(%.2f,%.2f))\n",
                      replay->deaths(), unsigned(replay->boss_orbs()),
