@@ -489,6 +489,15 @@ void GameEngine::reset_room_instances() {
                 inst.param_i = -1; // vertical dir
             }
         }
+        if (current_room_id_ == 10 && (boss_orbs_ & ORB_BOWSER)) {
+            // GM8.2 BowserWall Create: if (savedata("orb_bowser")) instance_destroy()
+            if (inst.hex_id == 0x00000FBBu || inst.hex_id == 0x00388ECFu ||
+                inst.hex_id == 0x0017766Eu || inst.hex_id == 0x00395DB6u ||
+                inst.hex_id == 0x00226B37u) {
+                inst.exists = false;
+                continue;
+            }
+        }
         if (inst.obj_type == OBJ_CLOWN_CAR) {
             if (boss_orbs_ & ORB_BOWSER) {
                 inst.exists = false;
@@ -2150,6 +2159,30 @@ void GameEngine::step_bullets() {
                 if (bodies_collide(assets_, bb, sb)) {
                     fire_user0(inst);
                 }
+            } else if (current_room_id_ == 6 && inst.hex_id == 0x001635D7u && inst.sprite_id >= 0) {
+                // PlatformReset (rFactoryOutskirts S(1,2)): toggles S(1,2) movingPlatforms to vspeed=-0.25
+                CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
+                if (bodies_collide(assets_, bb, sb)) {
+                    b.active = false;
+                    if (inst.timer <= 0) {
+                        inst.timer = 5;
+                        inst.active = !inst.active;
+                        inst.image_index = inst.active ? 1.0f : 0.0f;
+                        for (size_t pi = 0; pi < instances_.size(); ++pi) {
+                            RuntimeInstance& mp = instances_[pi];
+                            if (!mp.exists || mp.obj_type != OBJ_MOVING_PLATFORM) continue;
+                            if (mp.x >= 800.0f && mp.x < 1600.0f &&
+                                mp.ystart >= 1216.0f && mp.ystart <= 1824.0f) {
+                                if (inst.active) {
+                                    mp.vspeed = -0.25f;
+                                } else {
+                                    mp.y = mp.ystart;
+                                    mp.vspeed = 0.0f;
+                                }
+                            }
+                        }
+                    }
+                }
             } else if (current_room_id_ == 6 && inst.hex_id == 0x000329D5u && inst.sprite_id >= 0) {
                 // RyuButton: toggles RyuWind <-> RyuTrigger
                 CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
@@ -2202,6 +2235,15 @@ void GameEngine::step_bullets() {
                         }
                         if (inst.hp <= 0) {
                             inst.exists = false;
+                            // GM8.2 ClownCar.gml: with (BowserWall) instance_destroy()
+                            for (size_t bi = 0; bi < instances_.size(); ++bi) {
+                                uint32_t bh = instances_[bi].hex_id;
+                                if (bh == 0x00000FBBu || bh == 0x00388ECFu ||
+                                    bh == 0x0017766Eu || bh == 0x00395DB6u ||
+                                    bh == 0x00226B37u) {
+                                    instances_[bi].exists = false;
+                                }
+                            }
                             on_boss_defeated(ORB_BOWSER, "BOWSER DEFEATED!", 10, true, 832.0f, 496.0f);
                             return;
                         }
@@ -2535,6 +2577,10 @@ void GameEngine::step_instances() {
             float f = float(inst.timer) * 0.05f;
             if (f > 1.0f) f = 1.0f;
             inst.x = inst.xstart - 88.0f * (f * f);
+        }
+
+        if (current_room_id_ == 6 && inst.hex_id == 0x001635D7u && inst.timer > 0) {
+            --inst.timer;
         }
 
         // rFactoryOutskirts RyuButton / Ryu / FactoryCeiling puzzle
@@ -3451,9 +3497,14 @@ void GameEngine::step_instances() {
             }
         }
 
-        // FallingCeilingSpike drops when activated
-        if (inst.obj_type == OBJ_FALLING_CEILING_SPIKE && inst.active) {
-            inst.vspeed = 6.0f;
+        // FallingCeilingSpike stretches 31px downward when activated (GM8.2 FallingCeilingSpike.gml)
+        if (inst.obj_type == OBJ_FALLING_CEILING_SPIKE && inst.active && inst.timer < 31) {
+            if (inst.timer == 0) {
+                inst.timer = 1;
+                inst.y += 1.0f;
+            }
+            inst.timer += 2;
+            inst.y += 2.0f;
         }
 
         // DumbBugz homes toward Kid when in view
@@ -3670,6 +3721,51 @@ void GameEngine::step_instances() {
             }
         }
 
+        // OutskirtPlatform.gml: moves down (+2) when Kid stands on it
+        if (inst.obj_type == OBJ_OUTSKIRT_PLATFORM && !inst.active && player_.alive && player_.on_platform) {
+            float pw = 32.0f * std::fabs(inst.xscale);
+            if (std::fabs((player_.y + 9.0f) - inst.y) <= 4.0f &&
+                player_.x + 6.0f >= inst.x && player_.x - 6.0f <= inst.x + pw) {
+                inst.active = true;
+                inst.vspeed = 2.0f;
+            }
+        }
+
+        // rBowserBoss FallingCeiling bounce at y=448 / y=160 (GM8.2 FallingCeiling.gml)
+        if (current_room_id_ == 10 && inst.hex_id == 0x003E859Au && inst.vspeed != 0.0f) {
+            if (inst.y + inst.vspeed > 448.0f || inst.y + inst.vspeed < 160.0f) {
+                for (size_t k = 0; k < instances_.size(); ++k) {
+                    RuntimeInstance& o = instances_[k];
+                    if (o.exists && o.vspeed != 0.0f &&
+                        (o.obj_type == OBJ_FALLING_CEILING_SPIKE ||
+                         o.obj_type == OBJ_SPIKE_DOWN ||
+                         ((o.flags & FLAG_KILLER) && !(o.flags & FLAG_BLOCK)))) {
+                        o.vspeed = -o.vspeed;
+                    }
+                }
+            }
+        }
+
+        // rBowserBoss trigger 001883D8: lowers FallingCeiling corridor at mmf_speed(7) = 0.875 px/f
+        if (current_room_id_ == 10 && inst.hex_id == 0x001883D8u && player_.alive) {
+            if (player_.x + 5.0f >= inst.x && player_.x - 5.0f <= inst.x + 32.0f &&
+                player_.y + 9.0f >= inst.y && player_.y - 12.0f <= inst.y + 260.0f) {
+                for (size_t k = 0; k < instances_.size(); ++k) {
+                    RuntimeInstance& o = instances_[k];
+                    if (!o.exists) continue;
+                    if (o.obj_type == OBJ_FALLING_CEILING_SPIKE ||
+                        (o.obj_type == OBJ_SPIKE_DOWN && o.x >= 832.0f && o.x <= 1568.0f &&
+                         o.y >= 192.0f && o.y <= 224.0f) ||
+                        ((o.flags & FLAG_KILLER) && !(o.flags & FLAG_BLOCK) &&
+                         o.x >= 800.0f && o.x <= 1568.0f &&
+                         std::fabs(o.y - 160.0f) < 2.0f)) {
+                        o.vspeed = 0.875f;
+                    }
+                }
+                destroy_instance(inst);
+            }
+        }
+
         // rMegaman HammerTrigger (00175430) & Hammer (002975DB)
         if (current_room_id_ == 1) {
             if (inst.hex_id == 0x00175430u && player_.alive) {
@@ -3687,6 +3783,27 @@ void GameEngine::step_instances() {
                 inst.y = 927.0f;
                 inst.vspeed = 0.0f;
                 inst.flags = (inst.flags & ~FLAG_KILLER) | FLAG_SOLID | FLAG_BLOCK;
+            }
+            // rMegaman S(2,2) trigger 002300A5 (1952,1632, xscale=3): drops 3 trap blocks/spikes at mmf_speed(50)
+            if (inst.hex_id == 0x002300A5u && player_.alive) {
+                if (player_.x + 6.0f >= inst.x && player_.x - 6.0f <= inst.x + 96.0f &&
+                    player_.y + 9.0f >= inst.y && player_.y - 12.0f <= inst.y + 32.0f) {
+                    for (size_t k = 0; k < instances_.size(); ++k) {
+                        RuntimeInstance& t = instances_[k];
+                        if (!t.exists) continue;
+                        if (t.hex_id == 0x001DE91Bu || t.hex_id == 0x0022A489u || t.hex_id == 0x001AA51Fu) {
+                            t.vspeed = 6.25f; // mmf_speed(50)
+                        }
+                    }
+                    destroy_instance(inst);
+                }
+            }
+            // blockYoku: invisible solid block that reveals when Kid comes within 2px
+            if (inst.obj_type == OBJ_BLOCK_YOKU && !(inst.flags & FLAG_VISIBLE) && player_.alive) {
+                if (player_.x + 8.0f >= inst.x && player_.x - 8.0f <= inst.x + 32.0f * inst.xscale &&
+                    player_.y + 11.0f >= inst.y && player_.y - 14.0f <= inst.y + 32.0f * inst.yscale) {
+                    inst.flags |= FLAG_VISIBLE;
+                }
             }
         }
 

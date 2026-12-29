@@ -56,6 +56,8 @@ static const ActionPattern kActions[] = {
     {{BTN_RIGHT, BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP, BTN_RIGHT | BTN_JUMP}, 6},
     {{BTN_LEFT,  BTN_LEFT  | BTN_JUMP, BTN_LEFT  | BTN_JUMP, BTN_LEFT | BTN_JUMP, BTN_LEFT | BTN_JUMP, BTN_LEFT | BTN_JUMP}, 6},
     {{0u,        BTN_JUMP,  BTN_JUMP,  BTN_JUMP,  BTN_JUMP,  BTN_JUMP},  6},
+    {{BTN_LEFT  | BTN_JUMP, BTN_LEFT,  BTN_LEFT,  BTN_LEFT,  BTN_LEFT,  BTN_LEFT},  6},
+    {{BTN_RIGHT | BTN_JUMP, BTN_RIGHT, BTN_RIGHT, BTN_RIGHT, BTN_RIGHT, BTN_RIGHT}, 6},
 };
 static const int kNumActions = int(sizeof(kActions) / sizeof(kActions[0]));
 
@@ -87,7 +89,7 @@ static bool in_box(const GameEngine& eng, const SolverWaypoint& wp) {
     if (!p.alive || p.x < wp.x0 || p.x > wp.x1 || p.y < wp.y0 || p.y > wp.y1) return false;
     // Don't hand off a mid-room split while airborne without a double-jump left
     if (wp.kind == WP_BEAM && !(wp.x0 == 0.0f && wp.y0 == 0.0f) && !p.djump && p.vspeed > 0.0f) return false;
-    if (wp.kind == WP_BEAM && wp.target_orb == 2 && !p.djump) return false;
+    if ((wp.kind == WP_BEAM || wp.kind == WP_SHOOT_BEAM) && wp.target_orb == 2 && !p.djump) return false;
     if (wp.kind == WP_BEAM && wp.target_orb == 3 && (std::fabs(p.vspeed) > 0.01f || !p.djump)) return false;
     if (wp.kind == WP_BOARD_CRUSHER) {
         const RuntimeInstance* st = eng.find_instance_by_hex(0x00276968u);
@@ -114,6 +116,11 @@ static bool in_box(const GameEngine& eng, const SolverWaypoint& wp) {
         const RuntimeInstance* wb = eng.find_instance_by_hex(0x00028B5Au);
         if (wb && wb->exists) return false;
     }
+    if (wp.kind == WP_SHOOT_BEAM && wp.target_orb == 11) {
+        // PlatformReset (896, 1760) must be toggled ON so the 5 S(1,2) moving platforms rise
+        const RuntimeInstance* pr = eng.find_instance_by_hex(0x001635D7u);
+        if (!pr || !pr->active) return false;
+    }
     return true;
 }
 
@@ -121,14 +128,36 @@ static bool solve_wait_elevator(GameEngine& eng, TasRunner& tas, const SolverWay
     uint32_t start_total = tas.total_frames();
     const int max_frames = wp.max_chunks * wp.chunk_frames;
     for (int f = 1; f <= max_frames; ++f) {
-        eng.step(0u);
-        tas.record_buttons(0u);
+        uint32_t btn = 0u;
+        if (wp.target_orb == 15 || wp.target_orb == 16) {
+            if (f == 1 && eng.player().xscale > 0.0f) btn |= BTN_LEFT;
+            if ((f % 3) == 1) btn |= BTN_SHOOT;
+        }
+        eng.step(btn);
+        tas.record_buttons(btn);
         if (!eng.player().alive || eng.game_over_active()) {
             std::fprintf(stderr, "FAIL: Kid died waiting on elevator '%s' at f=%d p=(%.0f,%.0f)\n",
                          wp.split_name, f, eng.player().x, eng.player().y);
             return false;
         }
-        if (eng.player().y <= wp.y1) {
+        bool done = (eng.player().y <= wp.y1);
+        if (wp.target_orb == 12) {
+            const RuntimeInstance* mp = eng.find_instance_by_hex(0x0015D031u);
+            done = (mp && mp->exists && mp->y <= wp.y1);
+        } else if (wp.target_orb == 13) {
+            const RuntimeInstance* mp = eng.find_instance_by_hex(0x003CF58Du);
+            done = (mp && mp->exists && mp->vspeed < 0.0f && mp->y <= wp.y1 && mp->y >= wp.y0);
+        } else if (wp.target_orb == 14) {
+            const RuntimeInstance* fp = eng.find_instance_by_hex(0x003C8D9Bu);
+            done = (!fp || !fp->exists);
+        } else if (wp.target_orb == 15) {
+            const RuntimeInstance* sb = eng.find_instance_by_hex(0x0035A517u);
+            done = (!sb || !sb->exists);
+        } else if (wp.target_orb == 16) {
+            const RuntimeInstance* sb = eng.find_instance_by_hex(0x001D3E66u);
+            done = (!sb || !sb->exists);
+        }
+        if (done) {
             tas.add_split(wp.split_name);
             std::printf("  [SPLIT] %-24s +%4u frames (total=%5u, p=(%.0f,%.0f), room=%d)\n",
                         wp.split_name,
@@ -698,6 +727,122 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Enter rBowserBoss",     10,    0,    0, 1600,  608, 2400,  990, 2020,  900, 2420, 1140, 100, 24, 6, WP_BEAM,          0},
         // 24. Bowser Boss fight (handed off to BossRushBot -> warps to rBowserBoss (832,496) with ORB_BOWSER)
         {"Bowser Defeated",       10,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_BOSS_BOT,      ORB_BOWSER},
+        // 25a. rBowserBoss exit corridor (FallingCeiling) -> warp (1600,448) -> rFactoryOutskirts (850,3508)
+        {"Bowser Exit Past1120",  10, 1152,  365, 1240,  510, 1180,  395,  810,  220, 1260,  530, 100, 36, 3, WP_BEAM,          0},
+        {"Bowser Exit Out",        6,    0,    0, 4800, 3648, 1600,  395, 1130,  260, 1620,  560, 120, 36, 3, WP_BEAM,          0},
+        // 25b. rFactoryOutskirts (850,3508): climb col 1 S(1,5) -> S(1,4) -> S(1,3) -> S(1,2) -> S(1,1) -> S(2,1) -> S(3,1) -> rGuyEntrance (room 8)
+        {"Out S(1,5) Clear",       6, 1005, 3440, 1080, 3515, 1030, 3500,  820, 3420, 1120, 3530,  40,  8, 6, WP_BEAM,          0},
+        {"Out S(1,5) Pad0",        6,  900, 3405,  984, 3422,  955, 3415,  820, 3340, 1260, 3530,  50, 10, 6, WP_BEAM,          0},
+        {"Out S(1,5) Ledge1",      6, 1105, 3260, 1220, 3326, 1160, 3300,  820, 3180, 1260, 3440,  50, 18, 6, WP_BEAM,          0},
+        {"Out S(1,5) Ledge2",      6,  860, 3130,  995, 3198,  920, 3165,  820, 3040, 1260, 3340,  60, 18, 6, WP_BEAM,          0},
+        {"Out S(1,5) Ledge3",      6, 1110, 3030, 1215, 3102, 1160, 3075,  820, 2960, 1260, 3210,  60, 18, 6, WP_BEAM,          0},
+        {"Out S(1,5)->S(1,4)",     6, 1220, 2900, 1340, 3006, 1280, 2965,  820, 2820, 1420, 3120,  60, 16, 6, WP_BEAM,          0},
+        {"Out S(1,4) Step0",       6, 1300, 2840, 1410, 2910, 1350, 2895, 1200, 2800, 1480, 3030,  60, 16, 6, WP_BEAM,          0},
+        {"Out S(1,4) ClearR",      6, 1415, 2940, 1480, 3006, 1440, 2995, 1240, 2880, 1520, 3030,  40, 10, 6, WP_BEAM,          0},
+        {"Out S(1,4) Ledge91",     6, 1344, 2850, 1408, 2910, 1375, 2900, 1300, 2810, 1520, 3020,  40, 10, 6, WP_BEAM,          0},
+        {"Out S(1,4) Ledge89",     6, 1248, 2780, 1340, 2846, 1280, 2835, 1220, 2740, 1440, 2930,  40, 10, 6, WP_BEAM,          0},
+        {"Out S(1,4) Step1",       6, 1050, 2740, 1160, 2814, 1100, 2785,  820, 2660, 1360, 2920,  60, 14, 6, WP_BEAM,          0},
+        {"Out S(1,4) Step2",       6,  850, 2650,  910, 2718,  880, 2690,  800, 2560, 1200, 2830,  60, 16, 6, WP_BEAM,          0},
+        {"Out S(1,4) Step3",       6,  985, 2550, 1095, 2622, 1040, 2595,  800, 2460, 1260, 2730,  60, 16, 6, WP_BEAM,          0},
+        {"Out S(1,4) Step4",       6, 1115, 2420, 1235, 2494, 1175, 2470,  800, 2340, 1260, 2630,  60, 16, 6, WP_BEAM,          0},
+        {"Out S(1,4) TopR",        6, 1255, 2320, 1380, 2398, 1300, 2375, 1080, 2240, 1420, 2510,  60, 16, 6, WP_BEAM,          0},
+        {"Out S(1,4) Hole49",      6, 1550, 2340, 1598, 2398, 1580, 2385, 1240, 2310, 1610, 2420,  50, 10, 6, WP_BEAM,          0},
+        {"Out S(1,4)->S(1,3)",     6, 1480, 2200, 1565, 2270, 1540, 2255, 1460, 2140, 1610, 2410,  50, 14, 6, WP_BEAM,          0},
+        {"Out S(1,3) Ledge66",     6, 1310, 2070, 1365, 2142, 1330, 2125, 1220, 2000, 1610, 2280,  60, 14, 6, WP_BEAM,          0},
+        {"Out S(1,3) Step66",      6, 1342, 2080, 1378, 2110, 1358, 2100, 1280, 2050, 1410, 2180,  40, 12, 6, WP_BEAM,          0},
+        {"Out S(1,3) OverSpin",    6, 1535, 2050, 1595, 2110, 1560, 2095, 1320, 1980, 1610, 2180,  50, 16, 6, WP_BEAM,          0},
+        {"Out S(1,3) Pad63R",      6, 1425, 1950, 1480, 2014, 1460, 1995, 1400, 1900, 1610, 2130,  50, 14, 6, WP_BEAM,          0},
+        {"Out S(1,3) Pad63L",      6, 1250, 1950, 1305, 2014, 1275, 1995, 1220, 1900, 1500, 2040,  60, 16, 6, WP_BEAM,          0},
+        {"Out S(1,3) TopL",        6, 1020, 1820, 1180, 1886, 1080, 1870,  900, 1760, 1420, 2050,  70, 14, 6, WP_BEAM,          0},
+        {"Out S(1,3) Ride59",      6, 1055, 1935, 1105, 1975, 1070, 1950, 1040, 1850, 1220, 2000,  40, 10, 6, WP_BEAM,          0},
+        {"Out S(1,3) Plat59",      6,  925, 1825,  990, 1885,  955, 1865,  820, 1780, 1120, 2040,  60, 18, 6, WP_BEAM,          0},
+        {"Out S(1,3)->S(1,2)",     6,  880, 1680,  985, 1758,  940, 1730,  800, 1640, 1080, 1960,  70, 16, 6, WP_BEAM,          0},
+        {"Out S(1,2) HitPR",       6,  928, 1750,  975, 1770,  945, 1762,  900, 1680, 1000, 1800,  30, 12, 6, WP_SHOOT_BEAM,   11},
+        {"Out S(1,2) Plat33",      6, 1058, 1620, 1086, 1768, 1068, 1645,  900, 1580, 1110, 1800,  60, 16, 6, WP_BEAM,          0},
+        {"Out S(1,2) Up33",        6,    0,    0,    0, 1596,    0,    0,    0,    0,    0,    0, 700,  1, 1, WP_WAIT_ELEVATOR, 0},
+        {"Out S(1,2) Jump37",      6, 1185, 1565, 1196, 1600, 1189, 1588, 1055, 1550, 1212, 1630,  50, 24, 3, WP_BEAM,          3},
+        {"Out S(1,2) Ride37a",     6,    0,    0,    0, 1545,    0,    0,    0,    0,    0,    0, 400,  1, 1, WP_WAIT_ELEVATOR, 0},
+        {"Out S(1,2) Step37R",     6, 1196, 1520, 1208, 1550, 1202, 1540, 1180, 1500, 1215, 1560,  20, 12, 3, WP_BEAM,          3},
+        {"Out S(1,2) Up37b",       6,    0,    0,    0, 1458,    0,    0,    0,    0,    0,    0, 600,  1, 1, WP_WAIT_ELEVATOR, 0},
+        {"Out S(1,2) Jump33b",     6, 1056, 1430, 1086, 1468, 1064, 1448, 1040, 1410, 1212, 1475,  60, 20, 4, WP_BEAM,          3},
+        {"Out S(1,2) Edge33L",     6, 1050, 1430, 1054, 1462, 1051, 1446, 1048, 1420, 1090, 1468,  20, 12, 2, WP_BEAM,          3},
+        {"Out S(1,2) Jump29",      6,  928, 1415,  965, 1460,  955, 1435,  924, 1405, 1060, 1470,  35, 32, 3, WP_BEAM,          3},
+        {"Out S(1,2) Ledge51",     6,  866, 1610,  900, 1630,  880, 1623,  864, 1410,  990, 1640,  60, 20, 4, WP_BEAM,          3},
+        {"Out S(1,2) Wait26",      6,    0, 1605,    0, 1618,    0,    0,    0,    0,    0,    0, 4000, 1, 1, WP_WAIT_ELEVATOR, 13},
+        {"Out S(1,2) On26",        6,  853, 1585,  858, 1615,  856, 1605,  832, 1560,  910, 1635,  30, 16, 3, WP_BEAM,          3},
+        {"Out S(1,2) Ride26",      6,    0,    0,    0, 1425,    0,    0,    0,    0,    0,    0, 1200, 1, 1, WP_WAIT_ELEVATOR, 0},
+        {"Out S(1,2) Ledge42",     6,  866, 1318,  894, 1342,  880, 1335,  800, 1280,  910, 1450,  60, 24, 3, WP_BEAM,          3},
+        {"Out S(1,2)->S(1,1)",     6,  850, 1170,  940, 1250,  880, 1210,  800, 1150, 1020, 1360,  70, 16, 6, WP_BEAM,          0},
+        {"Out S(1,1) ClimbR",      6, 1260, 1040, 1440, 1118, 1360, 1090,  800,  960, 1500, 1290,  80, 12, 6, WP_BEAM,          0},
+        {"Out2 S(1,1) PreGate",    6, 1255,  935, 1308, 1030, 1285,  990, 1200,  860, 1320, 1140,  60, 16, 6, WP_BEAM,          0},
+        {"Out2 S(1,1) OverGate",   6, 1445,  935, 1475, 1010, 1455,  965, 1240,  900, 1490, 1120,  60, 20, 6, WP_BEAM,          0},
+        {"Out2 S(1,1)->S(2,1)",    6, 1610, 1010, 1740, 1120, 1660, 1070, 1360,  920, 1760, 1140,  60, 16, 6, WP_BEAM,          0},
+        {"Out2 S(2,1) Step1",      6, 1780,  945, 1875,  990, 1835,  978, 1580,  910, 1890, 1130,  60, 16, 6, WP_BEAM,          0},
+        {"Out2 S(2,1) Under",      6, 1965, 1085, 2012, 1148, 1995, 1120, 1770,  930, 2040, 1160,  60, 16, 6, WP_BEAM,          0},
+        {"Out2 S(2,1) ClimbMid",   6, 2015,  880, 2080,  955, 2048,  910, 1940,  840, 2110, 1160,  60, 16, 6, WP_SHOOT_BEAM,    2},
+        {"Out2 S(2,1) LedgeL",     6, 1984,  875, 2045,  890, 2010,  887, 1970,  820, 2110, 1030,  50, 16, 4, WP_BEAM,          0},
+        {"Out2 S(2,1) OverTop",    6, 1984,  730, 2045,  766, 2010,  750, 1970,  725, 2060,  900,  40, 12, 6, WP_SHOOT_BEAM,    0},
+        {"Out2 S(2,1) TopR",       6, 2178,  730, 2238,  810, 2208,  760, 1970,  725, 2245,  900,  50, 14, 4, WP_BEAM,          0},
+        {"Out2 S(2,1) DropGap",    6, 2190, 1058, 2245, 1085, 2210, 1072, 2110,  730, 2260, 1100,  60, 12, 6, WP_BEAM,          0},
+        {"Out2 S(2,1)->S(3,1)",    6, 2405, 1040, 2560, 1086, 2460, 1066, 2135, 1020, 2600, 1100,  60, 12, 6, WP_BEAM,          0},
+        {"Out2 PostDrac Shaft",    6, 2740, 1000, 2860, 1086, 2800, 1070, 2390,  980, 2900, 1095,  60, 12, 6, WP_BEAM,          0},
+        {"Out2 PostDrac Top",      6, 3000,  580, 3190,  800, 3100,  640, 2720,  520, 3210, 1100,  80, 14, 6, WP_BEAM,          0},
+        {"Out2->rGuyEntrance",     8,    0,    0,  800,  608, 3210,  700, 2980,  580, 3240, 1095,  60, 16, 6, WP_BEAM,          0},
+        // 25c. rGuyEntrance (room 8) -> rGuy1 (room 0) -> S(1,2) BossTeleporter (896,1600) [kraidgief] -> rMegaman (32,400)
+        {"Return2 rGuy1",          0, 2400, 1216, 2800, 1450,  144,  520,    0,    0,  260,  580,  80, 20, 6, WP_BEAM,          0},
+        {"rGuy1 R2 TrigSpk",       0, 2980, 1420, 3120, 1436, 3050, 1431, 2400, 1260, 3160, 1520,  60, 16, 6, WP_BEAM,          0},
+        {"rGuy1 R2 SafeWall1",     0, 3142, 1420, 3164, 1436, 3154, 1431, 3020, 1340, 3166, 1445,  30, 16, 6, WP_WAIT_FIRST_SPIKE, 99},
+        {"rGuy1 R2 WaitRetract",   0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 120,  1, 4, WP_WAIT_FIRST_SPIKE, 0},
+        {"rGuy1 R2 DropSafe2L",    0, 2436, 1545, 2458, 1562, 2445, 1559, 2432, 1340, 3166, 1568, 120, 16, 6, WP_BEAM,          0},
+        {"rGuy1 R2 WaitReset",     0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 160,  1, 4, WP_WAIT_FIRST_SPIKE, 1},
+        {"rGuy1 R2 ReTrigSpk",     0, 2500, 1420, 2585, 1436, 2544, 1431, 2432, 1340, 2620, 1568,  40, 16, 6, WP_WAIT_FIRST_SPIKE, 99},
+        {"rGuy1 R2 DropDodge",     0, 2436, 1545, 2458, 1562, 2445, 1559, 2432, 1340, 2620, 1568,  30, 16, 6, WP_BEAM,          0},
+        {"rGuy1 R2 WaitClear",     0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,  40,  1, 4, WP_WAIT_FIRST_SPIKE, 2},
+        {"rGuy1 R2 ClimbH1",       0, 2495, 1380, 2585, 1435, 2544, 1405, 2432, 1330, 2620, 1568,  40, 16, 6, WP_BEAM,          3},
+        {"rGuy1 R2 S(2,2) In",     0, 2240, 1340, 2390, 1440, 2300, 1390, 2200, 1330, 2620, 1568,  60, 16, 6, WP_BEAM,          0},
+        {"rGuy1 R2 S(2,2) Mid",    0, 2020, 1340, 2140, 1500, 2060, 1410, 1980, 1270, 2400, 1650,  80, 16, 6, WP_BEAM,          0},
+        {"rGuy1 R2 S(2,2) PlatL",  0, 1720, 1320, 1860, 1500, 1760, 1410, 1680, 1270, 2160, 1650, 100, 16, 6, WP_BEAM,          0},
+        {"rGuy1 R2 S(1,2) In",     0, 1490, 1340, 1580, 1410, 1530, 1375, 1440, 1270, 1900, 1620,  80, 16, 6, WP_BEAM,          0},
+        {"rGuy1 R2 S(1,2) Mid",    0, 1120, 1560, 1270, 1630, 1180, 1615,  860, 1300, 1600, 1740,  80, 16, 6, WP_BEAM,          0},
+        {"Tele2 rMegaman",         1,    0,    0,  200,  600,  905, 1610,  840, 1500, 1300, 1700,  60, 16, 6, WP_BEAM,          0},
+        // 26. rMegaman Branch 2 -> S(1,1) shaft -> S(2,2) blockYoku -> warp (1952,1824) -> rMetroid (room 5)
+        {"Mega2 S(0,0) Entry",     1,  280,  200,  380,  286,  330,  250,    0,  170,  400,  415,  80, 16, 6, WP_BEAM,          0},
+        {"Mega2 S(0,0) Plat1",     1,  530,  180,  620,  260,  560,  230,  260,   60,  650,  540,  80, 16, 6, WP_SHOOT_BEAM,    0},
+        {"Mega2 S(0,0) Plat2",     1,  630,   80,  690,  126,  656,  118,  520,   50,  760,  340,  60, 16, 6, WP_SHOOT_BEAM,    0},
+        {"Mega2 S(0,0)->S(1,0)",   1,  820,  140,  890,  365,  848,  330,  620,   60,  930,  540,  90, 16, 6, WP_SHOOT_BEAM,    0},
+        {"Mega2 S(1,0) Pillar1B",  1, 1032,  140, 1140,  360, 1060,  220,  780,  120, 1160,  540,  90, 16, 6, WP_SHOOT_BEAM,    0},
+        {"Mega2 S(1,0) MidGap",    1, 1210,  330, 1320,  445, 1260,  390,  980,  140, 1340,  540,  90, 16, 6, WP_SHOOT_BEAM,    0},
+        {"Mega2 S(1,0) ClimbR2",   1, 1344,   70, 1440,  154, 1365,  140, 1180,   60, 1500,  540, 100, 24, 6, WP_SHOOT_BEAM,    0},
+        {"Mega2 S(1,0) OverShaft", 1, 1502,   90, 1538,  220, 1520,  150, 1340,   60, 1560,  260,  60, 20, 4, WP_SHOOT_BEAM,    0},
+        {"Mega2 S(1,1) ShaftTop",  1, 1500,  520, 1538,  595, 1518,  560, 1480,   90, 1560,  620,  60, 16, 4, WP_BEAM,          0},
+        {"Mega2 S(1,1) RideUp",    1,    0,    0,    0,  150,    0,    0,    0,    0,    0,    0, 300,  1, 1, WP_WAIT_ELEVATOR, 0},
+        {"Mega2 S(1,1) StepOff",   1, 1555,  100, 1595,  160, 1575,  145, 1500,   60, 1620,  200,  30, 12, 4, WP_BEAM,          3},
+        {"Mega2 S(1,1) WaitGone",  1,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 200,  1, 1, WP_WAIT_ELEVATOR, 14},
+        {"Mega2 S(1,1) DropIn",    1, 1502,  560, 1538,  640, 1520,  600, 1495,   80, 1610,  680,  60, 16, 4, WP_BEAM,          0},
+        {"Mega2 S(1,1) ShaftMid",  1, 1480,  860, 1560,  980, 1520,  920, 1450,  550, 1590, 1020,  90, 16, 4, WP_BEAM,          0},
+        {"Mega2 S(1,1) ShaftBot",  1, 1480, 1450, 1560, 1550, 1520, 1500, 1450,  840, 1590, 1580, 100, 16, 4, WP_BEAM,          0},
+        {"Mega2 S(2,2) In",        1, 1615, 1490, 1710, 1565, 1660, 1545, 1470, 1430, 1750, 1580,  60, 16, 6, WP_BEAM,          0},
+        {"Mega2 S(2,2) Yoku1",     1, 1758, 1330, 1825, 1375, 1795, 1365, 1600, 1310, 1915, 1580,  80, 16, 6, WP_BEAM,          0},
+        {"Mega2 S(2,2) OverWall",  1, 1955, 1280, 2040, 1365, 1995, 1320, 1750, 1240, 2050, 1450,  80, 16, 6, WP_BEAM,          0},
+        {"Mega2 S(2,2) TopR",      1, 2334, 1280, 2368, 1420, 2350, 1340, 1945, 1240, 2375, 1440,  90, 16, 6, WP_BEAM,          0},
+        {"Mega2 S(2,2) BotR",      1, 2334, 1690, 2368, 1732, 2350, 1715, 2328, 1280, 2375, 1740,  70, 12, 6, WP_BEAM,          0},
+        {"Enter rMetroid",         5,    0,    0, 3200, 2432, 1995, 1820, 1945, 1680, 2375, 1860, 100, 16, 6, WP_BEAM,          0},
+        // 27. rMetroid (room 5): S(2,1) -> S(2,2) -> S(1,2) ShootyBarriers -> S(0,2) Mother Brain (ORB_MOTHER)
+        {"Met S(2,1) DropL",       5, 1740,  860, 1900,  945, 1820,  910, 1660,  600, 2320,  965,  80, 16, 6, WP_BEAM,          0},
+        {"Met S(2,1) DropR2",      5, 2120, 1040, 2260, 1120, 2180, 1090, 1660,  850, 2320, 1150,  80, 16, 6, WP_BEAM,          0},
+        {"Met S(2,1) DropGap",     5, 2110, 1220, 2260, 1360, 2180, 1280, 2060, 1020, 2320, 1400,  60, 16, 6, WP_BEAM,          0},
+        {"Met S(2,2) Block",       5, 2020, 1460, 2110, 1500, 2064, 1490, 1950, 1200, 2320, 1540,  70, 16, 6, WP_BEAM,          0},
+        {"Met S(2,2) FloorL",      5, 1640, 1490, 1820, 1532, 1720, 1525, 1540, 1340, 2140, 1560,  80, 16, 6, WP_BEAM,          0},
+        {"Met S(1,2) PreBar1",     5, 1506, 1515, 1560, 1532, 1520, 1527, 1480, 1420, 1840, 1550,  60, 16, 6, WP_BEAM,          3},
+        {"Met S(1,2) ShootBar1",   5,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 300,  1, 1, WP_WAIT_ELEVATOR, 15},
+        {"Met S(1,2) PastBar1",    5, 1282, 1495, 1345, 1532, 1310, 1525, 1270, 1360, 1570, 1560,  60, 16, 6, WP_BEAM,          0},
+        {"Met S(1,2) MidBlock",    5, 1122, 1420, 1210, 1468, 1140, 1460, 1100, 1340, 1360, 1550,  60, 16, 6, WP_BEAM,          0},
+        {"Met S(1,2) PreBar2",     5,  992, 1515,  998, 1532,  995, 1527,  980, 1360, 1220, 1560,  60, 20, 4, WP_BEAM,          3},
+        {"Met S(1,2) ShootBar2",   5,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 300,  1, 1, WP_WAIT_ELEVATOR, 16},
+        {"Met S(1,2) PlatMid",     5,  770, 1495,  880, 1532,  800, 1525,  750, 1380, 1020, 1560,  60, 16, 6, WP_BEAM,          0},
+        {"Met S(0,2) OverPillar",  5,  695, 1410,  740, 1468,  720, 1455,  680, 1340,  900, 1560,  60, 16, 6, WP_BEAM,          0},
+        {"Met S(0,2) Bridge",      5,  618, 1515,  658, 1532,  636, 1527,  580, 1340,  760, 1560,  60, 16, 6, WP_BEAM,          3},
+        {"Mother Brain Defeated",  6,    0,    0, 3200, 4864,    0,    0,    0,    0,    0,    0, 5000, 1, 1, WP_BOSS_BOT,      ORB_MOTHER},
     };
     static const int kNumWaypoints = int(sizeof(kWaypoints) / sizeof(kWaypoints[0]));
 
@@ -810,7 +955,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
     if (replay->deaths() != 0 || replay->boss_orbs() != expected_orbs ||
         !(replay->boss_orbs() & ORB_TYSON) || !(replay->boss_orbs() & ORB_BIRDO) ||
         !(replay->boss_orbs() & ORB_DRACULA) || !(replay->boss_orbs() & ORB_KRAIDGIEF) ||
-        !(replay->boss_orbs() & ORB_BOWSER) || !exact_pos) {
+        !(replay->boss_orbs() & ORB_BOWSER) || !(replay->boss_orbs() & ORB_MOTHER) || !exact_pos) {
         std::fprintf(stderr,
                      "FAIL: Story TAS replay desynced (deaths=%d orbs=0x%02x got=(%.2f,%.2f) exp=(%.2f,%.2f))\n",
                      replay->deaths(), unsigned(replay->boss_orbs()),
