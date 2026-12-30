@@ -71,12 +71,23 @@ void plat_end_frame();
 bool plat_read_file(const std::string& path, std::vector<uint8_t>& out);
 bool plat_write_file(const std::string& path, const void* data, size_t size);
 
-// Audio backend (gracefully silent if external data/ audio files are absent)
+// Audio backend (GM8.2 data/*.ogg + *.wav + _loop.txt/_volume.txt/_voices.txt, with retro SFX fallback)
 bool plat_audio_init(const std::string& data_root);
 void plat_audio_shutdown();
 void plat_play_sfx(const char* name);
+void plat_play_sfx_pitch(const char* name, float pitch);
 void plat_play_bgm(const char* name);
+void plat_pause_bgm();
+void plat_resume_bgm();
 void plat_stop_bgm();
+void plat_play_important(const char* name);
+void plat_stop_jingle();
+bool plat_is_important_playing();
+void plat_set_bgm_volume(int vol_0_100);
+void plat_set_sfx_volume(int vol_0_100);
+int  plat_get_bgm_volume();
+int  plat_get_sfx_volume();
+bool plat_audio_has_external_data();
 
 uint64_t plat_get_time_us();
 void plat_sleep_us(uint64_t us);

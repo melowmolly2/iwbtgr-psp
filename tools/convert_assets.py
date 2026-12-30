@@ -180,6 +180,7 @@ OBJ_TYPE_MAP = {
     "FallingCeilingSwitch": 177,
     "FallingCeilingSpike": 178,
     "AscentSpeedMod": 179,
+    "musicChanger": 198,
 }
 
 # Must match src/core/types.h
@@ -686,7 +687,7 @@ def parse_gml_creation_code(path: Path, inst_x: float = 0.0, inst_y: float = 0.0
 
     # Extract quoted strings for o="...", t="...", c="...", type="...", str="..."
     str_props = {}
-    for key in ("o", "t", "c", "type", "str"):
+    for key in ("o", "t", "c", "type", "str", "song"):
         m = re.search(rf'\b{key}\s*=\s*"([^"]*)"', clean, re.DOTALL)
         if m:
             str_props[key] = m.group(1)
@@ -743,6 +744,8 @@ def parse_gml_creation_code(path: Path, inst_x: float = 0.0, inst_y: float = 0.0
 
     if "type" in str_props:
         props["type"] = str_props["type"]
+    if "song" in str_props:
+        props["song"] = str_props["song"]
     if "str" in str_props:
         props["str"] = str_props["str"]
 
@@ -1281,6 +1284,15 @@ def convert_all_rooms():
                 param_i = int(props["noFirst"])
             elif "rotato" in props or "lase" in props:
                 param_i = (1 if props.get("rotato", 0.0) != 0.0 else 0) | (2 if props.get("lase", 0.0) != 0.0 else 0)
+            elif oname == "musicChanger":
+                mc_map = {
+                    "": 0,
+                    "tetrismusic (2)": 1,
+                    "motherbrain": 2,
+                    "itemroom": 3,
+                    "tourianescape (2)": 4,
+                }
+                param_i = mc_map.get(props.get("song", ""), 0)
             elif "type" in props:
                 boss_map = {"tyson": 1, "bowser": 2, "kraidgief": 3, "dracula": 4, "birdo": 5, "mother": 6, "guy": 7, "dev": 8, "dragon": 9}
                 param_i = boss_map.get(props["type"], 0)

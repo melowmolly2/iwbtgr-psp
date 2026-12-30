@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "audio_common.h"
 #include "../core/font8x8.h"
 
 #ifdef IWBTGR_PLATFORM_WIN32
@@ -452,28 +453,76 @@ const char* plat_name() {
 
 static std::string g_audio_root = "data";
 static std::unordered_map<std::string, std::string> g_sfx_cache;
+static std::unordered_map<std::string, std::vector<uint8_t>> g_synth_wav_cache;
+static std::unordered_map<std::string, float> g_win_loop_ms;
+static std::unordered_map<std::string, float> g_win_vol_map;
 static std::string g_current_bgm;
+static bool g_bgm_paused = false;
+static bool g_has_ext_audio = false;
+static int g_win_bgm_vol = 70;
+static int g_win_sfx_vol = 80;
+static int g_win_important_frames = 0;
 
 static bool win_file_exists(const std::string& p) {
     DWORD attr = GetFileAttributesA(p.c_str());
     return (attr != INVALID_FILE_ATTRIBUTES) && !(attr & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+static void win_apply_bgm_volume() {
+    if (!g_hwnd || g_current_bgm.empty()) return;
+    float track_g = audio_util::compute_track_gain(g_win_vol_map, g_current_bgm);
+    int mci_vol = int(float(g_win_bgm_vol) * track_g * 10.0f);
+    if (mci_vol < 0) mci_vol = 0;
+    if (mci_vol > 1000) mci_vol = 1000;
+    char cmd[64];
+    std::snprintf(cmd, sizeof(cmd), "setaudio iwbtgr_bgm volume to %d", mci_vol);
+    mciSendStringA(cmd, nullptr, 0, nullptr);
+}
+
 bool plat_audio_init(const std::string& data_root) {
     g_audio_root = data_root.empty() ? "data" : data_root;
     g_sfx_cache.clear();
+    g_synth_wav_cache.clear();
+    g_win_loop_ms.clear();
+    g_win_vol_map.clear();
     g_current_bgm.clear();
+    g_bgm_paused = false;
+    g_has_ext_audio = false;
+    g_win_important_frames = 0;
+
+    std::vector<uint8_t> raw;
+    if (plat_read_file(g_audio_root + "/_loop.txt", raw)) {
+        audio_util::parse_kv_bytes(raw, g_win_loop_ms);
+        g_has_ext_audio = true;
+    }
+    raw.clear();
+    if (plat_read_file(g_audio_root + "/_volume.txt", raw)) {
+        audio_util::parse_kv_bytes(raw, g_win_vol_map);
+        g_has_ext_audio = true;
+    }
+    if (!g_has_ext_audio) {
+        if (win_file_exists(g_audio_root + "/jump1.wav") ||
+            win_file_exists(g_audio_root + "/12.ogg")) {
+            g_has_ext_audio = true;
+        }
+    }
     return true;
 }
 
 void plat_audio_shutdown() {
     plat_stop_bgm();
-    PlaySoundA(nullptr, nullptr, 0);
+    if (g_hwnd) PlaySoundA(nullptr, nullptr, 0);
     g_sfx_cache.clear();
+    g_synth_wav_cache.clear();
+}
+
+void plat_play_sfx_pitch(const char* name, float pitch) {
+    (void)pitch;
+    plat_play_sfx(name);
 }
 
 void plat_play_sfx(const char* name) {
-    if (!name || !name[0]) return;
+    if (!name || !name[0] || !g_hwnd || g_win_sfx_vol <= 0) return;
     std::string key(name);
     auto it = g_sfx_cache.find(key);
     std::string resolved;
@@ -488,14 +537,46 @@ void plat_play_sfx(const char* name) {
     }
     if (!resolved.empty()) {
         PlaySoundA(resolved.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+        return;
+    }
+    // Retro chiptune fallback when external WAV is absent
+    auto sit = g_synth_wav_cache.find(key);
+    if (sit == g_synth_wav_cache.end()) {
+        std::vector<int16_t> pcm;
+        std::vector<uint8_t> wav;
+        if (audio_util::synth_fallback_sfx(key, pcm)) {
+            audio_util::wrap_pcm_as_wav(pcm, g_win_sfx_vol, wav);
+        }
+        sit = g_synth_wav_cache.emplace(key, std::move(wav)).first;
+    }
+    if (!sit->second.empty()) {
+        PlaySoundA(reinterpret_cast<const char*>(sit->second.data()), nullptr,
+                   SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }
 }
 
 void plat_stop_bgm() {
     if (!g_current_bgm.empty()) {
-        mciSendStringA("stop iwbtgr_bgm", nullptr, 0, nullptr);
-        mciSendStringA("close iwbtgr_bgm", nullptr, 0, nullptr);
+        if (g_hwnd) {
+            mciSendStringA("stop iwbtgr_bgm", nullptr, 0, nullptr);
+            mciSendStringA("close iwbtgr_bgm", nullptr, 0, nullptr);
+        }
         g_current_bgm.clear();
+        g_bgm_paused = false;
+    }
+}
+
+void plat_pause_bgm() {
+    if (!g_current_bgm.empty() && !g_bgm_paused) {
+        if (g_hwnd) mciSendStringA("pause iwbtgr_bgm", nullptr, 0, nullptr);
+        g_bgm_paused = true;
+    }
+}
+
+void plat_resume_bgm() {
+    if (!g_current_bgm.empty() && g_bgm_paused) {
+        if (g_hwnd) mciSendStringA("resume iwbtgr_bgm", nullptr, 0, nullptr);
+        g_bgm_paused = false;
     }
 }
 
@@ -505,7 +586,15 @@ void plat_play_bgm(const char* name) {
         return;
     }
     std::string key(name);
-    if (key == g_current_bgm) return;
+    if (key == g_current_bgm) {
+        if (g_bgm_paused) plat_resume_bgm();
+        return;
+    }
+    if (!g_hwnd) {
+        g_current_bgm = key;
+        g_bgm_paused = false;
+        return;
+    }
     static const char* exts[3] = {".wav", ".mp3", ".ogg"};
     std::string found;
     for (int i = 0; i < 3; ++i) {
@@ -514,14 +603,55 @@ void plat_play_bgm(const char* name) {
         if (win_file_exists(p1)) { found = p1; break; }
         if (win_file_exists(p2)) { found = p2; break; }
     }
-    if (found.empty()) return;
+    if (found.empty()) {
+        plat_stop_bgm();
+        return;
+    }
     plat_stop_bgm();
     std::string cmd = "open \"" + found + "\" type mpegvideo alias iwbtgr_bgm";
     if (mciSendStringA(cmd.c_str(), nullptr, 0, nullptr) == 0) {
-        mciSendStringA("play iwbtgr_bgm repeat", nullptr, 0, nullptr);
         g_current_bgm = key;
+        g_bgm_paused = false;
+        win_apply_bgm_volume();
+        mciSendStringA("play iwbtgr_bgm repeat", nullptr, 0, nullptr);
     }
 }
+
+void plat_play_important(const char* name) {
+    plat_stop_bgm();
+    plat_play_sfx(name);
+    g_win_important_frames = 150;
+}
+
+void plat_stop_jingle() {
+    g_win_important_frames = 0;
+    if (g_hwnd) PlaySoundA(nullptr, nullptr, 0);
+}
+
+bool plat_is_important_playing() {
+    if (g_win_important_frames > 0) {
+        --g_win_important_frames;
+        return true;
+    }
+    return false;
+}
+
+void plat_set_bgm_volume(int vol_0_100) {
+    g_win_bgm_vol = std::max(0, std::min(100, vol_0_100));
+    win_apply_bgm_volume();
+}
+
+void plat_set_sfx_volume(int vol_0_100) {
+    int nv = std::max(0, std::min(100, vol_0_100));
+    if (nv != g_win_sfx_vol) {
+        g_win_sfx_vol = nv;
+        g_synth_wav_cache.clear();
+    }
+}
+
+int plat_get_bgm_volume() { return g_win_bgm_vol; }
+int plat_get_sfx_volume() { return g_win_sfx_vol; }
+bool plat_audio_has_external_data() { return g_has_ext_audio; }
 
 } // namespace iwbtgr
 

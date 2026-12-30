@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "audio_common.h"
 #include "../core/font8x8.h"
 
 #ifdef IWBTGR_PLATFORM_PSP
@@ -564,167 +565,349 @@ static SceUID g_psp_audio_thid = -1;
 static SceUID g_psp_audio_sema = -1;
 static volatile int g_psp_audio_running = 0;
 
-static std::unordered_map<std::string, std::vector<int16_t>> g_psp_sfx_pcm;
+static std::unordered_map<std::string, float> g_psp_loop_ms;
+static std::unordered_map<std::string, float> g_psp_vol_map;
+static std::unordered_set<std::string> g_psp_voices_set;
+static bool g_psp_has_ext_audio = false;
+
+static volatile int g_psp_bgm_vol = 70; // 0..100
+static volatile int g_psp_sfx_vol = 80; // 0..100
+
+struct CachedSfx {
+    std::vector<int16_t> pcm; // stereo interleaved 44.1kHz
+    std::string stream_ogg_path; // non-empty if long OGG -> stream via Channel B
+    float gain = 0.7f;
+    uint32_t last_use = 0;
+};
+static std::unordered_map<std::string, CachedSfx> g_psp_sfx_pcm;
+static size_t g_psp_sfx_cache_bytes = 0;
+static uint32_t g_psp_sfx_use_tick = 0;
+static const size_t MAX_PSP_SFX_CACHE_BYTES = 2u * 1024u * 1024u; // 2 MB cap for PSP-1000
 
 struct PspSfxVoice {
     const int16_t* data = nullptr;
-    size_t total_samples = 0; // stereo interleaved int16 count
-    size_t pos = 0;
+    size_t total_frames = 0; // stereo frame count
+    double pos_frame = 0.0;
+    double step_frame = 1.0; // pitch multiplier
+    float gain = 0.7f;
     bool active = false;
 };
 static const int MAX_PSP_VOICES = 8;
 static PspSfxVoice g_psp_voices[MAX_PSP_VOICES];
 
+// Channel A: Looping OGG BGM
 static std::string g_psp_bgm_current;
 static std::string g_psp_bgm_pending;
+static float g_psp_bgm_pending_loop_ms = 0.0f;
+static float g_psp_bgm_pending_gain = 0.7f;
 static bool g_psp_bgm_dirty = false;
 static bool g_psp_bgm_stop = false;
+static volatile int g_psp_bgm_paused = 0;
+
+// Channel B: Non-looping streaming OGG Jingle / Voice (important fanfares, 28.ogg, long voices)
+static std::string g_psp_jingle_pending;
+static float g_psp_jingle_pending_gain = 0.7f;
+static bool g_psp_jingle_pending_important = false;
+static bool g_psp_jingle_dirty = false;
+static bool g_psp_jingle_stop = false;
+static volatile int g_psp_important_active = 0;
 
 static int16_t __attribute__((aligned(64))) g_audio_mix_buf[2][1024 * 2];
 
+static bool psp_file_exists(const std::string& p) {
+    FILE* f = std::fopen(p.c_str(), "rb");
+    if (!f) return false;
+    std::fclose(f);
+    return true;
+}
+
+static void psp_decode_ogg_chunk(OggVorbis_File& vf, bool& vf_open, int& vf_channels, long& vf_rate,
+                                 int& cur_bit_sec, bool loop_enable, ogg_int64_t loop_pcm,
+                                 int16_t* raw_ogg, int16_t* mix_out, float gain_scale,
+                                 bool add_to_mix) {
+    if (!vf_open) return;
+    bool exact_44k = (vf_rate == 44100);
+    int need_frames = exact_44k
+                          ? 1024
+                          : std::max(1, std::min(1024, int((int64_t(1024) * int64_t(vf_rate) + 22050) / 44100)));
+    int bytes_per_frame = vf_channels * 2;
+    int need_bytes = need_frames * bytes_per_frame;
+    int got_bytes = 0;
+    int bit_sec = 0;
+    bool looped = false;
+    int holes = 0;
+    while (got_bytes < need_bytes) {
+        long r = ov_read(&vf, reinterpret_cast<char*>(raw_ogg) + got_bytes,
+                         need_bytes - got_bytes, 0, 2, 1, &bit_sec);
+        if (r == 0) {
+            if (!loop_enable) {
+                ov_clear(&vf);
+                vf_open = false;
+                cur_bit_sec = -1;
+                break;
+            }
+            ogg_int64_t target = (loop_pcm > 0) ? loop_pcm : 0;
+            if (looped || ov_pcm_seek(&vf, target) != 0) {
+                if (target > 0 && ov_pcm_seek(&vf, 0) == 0) {
+                    looped = true;
+                    continue;
+                }
+                break;
+            }
+            looped = true;
+        } else if (r == OV_HOLE) {
+            if (++holes > 8) break;
+            continue;
+        } else if (r < 0) {
+            ov_clear(&vf);
+            vf_open = false;
+            cur_bit_sec = -1;
+            break;
+        } else {
+            if (cur_bit_sec != -1 && bit_sec != cur_bit_sec) {
+                vorbis_info* vi = ov_info(&vf, bit_sec);
+                if (!vi || (vi->channels != 1 && vi->channels != 2) || vi->rate <= 0) {
+                    ov_clear(&vf);
+                    vf_open = false;
+                    cur_bit_sec = -1;
+                    break;
+                }
+                if (vi->channels != vf_channels || vi->rate != vf_rate) {
+                    vf_channels = vi->channels;
+                    vf_rate = vi->rate;
+                    cur_bit_sec = bit_sec;
+                    got_bytes += int(r);
+                    break;
+                }
+            }
+            cur_bit_sec = bit_sec;
+            got_bytes += int(r);
+        }
+    }
+    if (bytes_per_frame <= 0 || got_bytes <= 0) return;
+    int got_frames = got_bytes / bytes_per_frame;
+    int32_t g256 = int32_t(gain_scale * 256.0f);
+    if (g256 < 0) g256 = 0;
+    if (g256 > 512) g256 = 512;
+
+    if (exact_44k) {
+        for (int i = 0; i < got_frames && i < 1024; ++i) {
+            int32_t l = (int32_t((vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2]) * g256) >> 8;
+            int32_t r = (int32_t((vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2 + 1]) * g256) >> 8;
+            if (add_to_mix) {
+                l += int32_t(mix_out[i * 2]);
+                r += int32_t(mix_out[i * 2 + 1]);
+            }
+            if (l > 32767) l = 32767; else if (l < -32768) l = -32768;
+            if (r > 32767) r = 32767; else if (r < -32768) r = -32768;
+            mix_out[i * 2] = int16_t(l);
+            mix_out[i * 2 + 1] = int16_t(r);
+        }
+    } else if (got_frames > 0) {
+        for (int i = 0; i < 1024; ++i) {
+            float src_pos = (float(i) * float(got_frames - 1)) / 1023.0f;
+            int i0 = int(src_pos);
+            int i1 = std::min(got_frames - 1, i0 + 1);
+            float frac = src_pos - float(i0);
+            int16_t l0 = (vf_channels == 1) ? raw_ogg[i0] : raw_ogg[i0 * 2];
+            int16_t r0 = (vf_channels == 1) ? raw_ogg[i0] : raw_ogg[i0 * 2 + 1];
+            int16_t l1 = (vf_channels == 1) ? raw_ogg[i1] : raw_ogg[i1 * 2];
+            int16_t r1 = (vf_channels == 1) ? raw_ogg[i1] : raw_ogg[i1 * 2 + 1];
+            int32_t l = (int32_t(float(l0) + (float(l1) - float(l0)) * frac) * g256) >> 8;
+            int32_t r = (int32_t(float(r0) + (float(r1) - float(r0)) * frac) * g256) >> 8;
+            if (add_to_mix) {
+                l += int32_t(mix_out[i * 2]);
+                r += int32_t(mix_out[i * 2 + 1]);
+            }
+            if (l > 32767) l = 32767; else if (l < -32768) l = -32768;
+            if (r > 32767) r = 32767; else if (r < -32768) r = -32768;
+            mix_out[i * 2] = int16_t(l);
+            mix_out[i * 2 + 1] = int16_t(r);
+        }
+    }
+}
+
 static int psp_audio_thread(SceSize args, void* argp) {
     (void)args; (void)argp;
-    OggVorbis_File vf;
-    bool vf_open = false;
-    int vf_channels = 2;
-    long vf_rate = 44100;
-    int cur_bit_sec = -1;
+    // Channel A: BGM
+    OggVorbis_File bgm_vf;
+    bool bgm_open = false;
+    int bgm_ch = 2;
+    long bgm_rate = 44100;
+    int bgm_bit_sec = -1;
+    ogg_int64_t bgm_loop_pcm = 0;
+    float bgm_track_gain = 0.7f;
+
+    // Channel B: Streaming jingle / voice
+    OggVorbis_File jng_vf;
+    bool jng_open = false;
+    int jng_ch = 2;
+    long jng_rate = 44100;
+    int jng_bit_sec = -1;
+    float jng_track_gain = 0.7f;
+    bool jng_is_important = false;
+
     int buf_idx = 0;
     int16_t raw_ogg[1024 * 2];
 
     while (g_psp_audio_running) {
-        // Check for BGM change/stop requests
-        bool do_stop = false;
+        bool do_bgm_stop = false;
         std::string next_bgm;
+        float next_bgm_loop_ms = 0.0f;
+        float next_bgm_gain = 0.7f;
+
+        bool do_jng_stop = false;
+        std::string next_jng;
+        float next_jng_gain = 0.7f;
+        bool next_jng_imp = false;
+
         if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
         if (g_psp_bgm_stop) {
-            do_stop = true;
+            do_bgm_stop = true;
             g_psp_bgm_stop = false;
             g_psp_bgm_dirty = false;
         } else if (g_psp_bgm_dirty) {
             next_bgm = g_psp_bgm_pending;
+            next_bgm_loop_ms = g_psp_bgm_pending_loop_ms;
+            next_bgm_gain = g_psp_bgm_pending_gain;
             g_psp_bgm_dirty = false;
+        }
+        if (g_psp_jingle_stop) {
+            do_jng_stop = true;
+            g_psp_jingle_stop = false;
+            g_psp_jingle_dirty = false;
+        } else if (g_psp_jingle_dirty) {
+            next_jng = g_psp_jingle_pending;
+            next_jng_gain = g_psp_jingle_pending_gain;
+            next_jng_imp = g_psp_jingle_pending_important;
+            g_psp_jingle_dirty = false;
         }
         if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
 
-        if (do_stop && vf_open) {
-            ov_clear(&vf);
-            vf_open = false;
-            cur_bit_sec = -1;
+        if (do_bgm_stop && bgm_open) {
+            ov_clear(&bgm_vf);
+            bgm_open = false;
+            bgm_bit_sec = -1;
         }
         if (!next_bgm.empty()) {
-            if (vf_open) {
-                ov_clear(&vf);
-                vf_open = false;
-                cur_bit_sec = -1;
+            if (bgm_open) {
+                ov_clear(&bgm_vf);
+                bgm_open = false;
+                bgm_bit_sec = -1;
             }
-            if (ov_fopen(next_bgm.c_str(), &vf) == 0) {
-                vorbis_info* vi = ov_info(&vf, -1);
+            if (ov_fopen(next_bgm.c_str(), &bgm_vf) == 0) {
+                vorbis_info* vi = ov_info(&bgm_vf, -1);
                 if (vi && (vi->channels == 1 || vi->channels == 2) && vi->rate > 0) {
-                    vf_channels = vi->channels;
-                    vf_rate = vi->rate;
-                    cur_bit_sec = -1;
-                    vf_open = true;
+                    bgm_ch = vi->channels;
+                    bgm_rate = vi->rate;
+                    bgm_bit_sec = -1;
+                    bgm_loop_pcm = (next_bgm_loop_ms > 0.0f)
+                                       ? ogg_int64_t((double(next_bgm_loop_ms) * double(bgm_rate)) / 1000.0)
+                                       : 0;
+                    bgm_track_gain = next_bgm_gain;
+                    bgm_open = true;
                 } else {
-                    ov_clear(&vf);
+                    ov_clear(&bgm_vf);
                 }
+            }
+        }
+
+        if (do_jng_stop && jng_open) {
+            ov_clear(&jng_vf);
+            jng_open = false;
+            jng_bit_sec = -1;
+            jng_is_important = false;
+            g_psp_important_active = 0;
+        }
+        if (!next_jng.empty()) {
+            if (jng_open) {
+                ov_clear(&jng_vf);
+                jng_open = false;
+                jng_bit_sec = -1;
+            }
+            if (ov_fopen(next_jng.c_str(), &jng_vf) == 0) {
+                vorbis_info* vi = ov_info(&jng_vf, -1);
+                if (vi && (vi->channels == 1 || vi->channels == 2) && vi->rate > 0) {
+                    jng_ch = vi->channels;
+                    jng_rate = vi->rate;
+                    jng_bit_sec = -1;
+                    jng_track_gain = next_jng_gain;
+                    jng_is_important = next_jng_imp;
+                    jng_open = true;
+                    g_psp_important_active = next_jng_imp ? 1 : 0;
+                } else {
+                    ov_clear(&jng_vf);
+                    g_psp_important_active = 0;
+                }
+            } else {
+                g_psp_important_active = 0;
             }
         }
 
         int16_t* out = g_audio_mix_buf[buf_idx];
         std::memset(out, 0, sizeof(g_audio_mix_buf[0]));
 
-        // 1. Decode looping OGG BGM into out (70% volume)
-        if (vf_open) {
-            bool exact_44k = (vf_rate == 44100);
-            int need_frames = exact_44k
-                                  ? 1024
-                                  : std::max(1, std::min(1024, int((int64_t(1024) * int64_t(vf_rate) + 22050) / 44100)));
-            int bytes_per_frame = vf_channels * 2;
-            int need_bytes = need_frames * bytes_per_frame;
-            int got_bytes = 0;
-            int bit_sec = 0;
-            bool looped = false;
-            int holes = 0;
-            while (got_bytes < need_bytes) {
-                long r = ov_read(&vf, reinterpret_cast<char*>(raw_ogg) + got_bytes,
-                                 need_bytes - got_bytes, 0, 2, 1, &bit_sec);
-                if (r == 0) {
-                    if (looped || ov_pcm_seek(&vf, 0) != 0) break;
-                    looped = true;
-                } else if (r == OV_HOLE) {
-                    if (++holes > 8) break;
-                    continue;
-                } else if (r < 0) {
-                    ov_clear(&vf);
-                    vf_open = false;
-                    cur_bit_sec = -1;
-                    break;
-                } else {
-                    if (cur_bit_sec != -1 && bit_sec != cur_bit_sec) {
-                        vorbis_info* vi = ov_info(&vf, bit_sec);
-                        if (!vi || (vi->channels != 1 && vi->channels != 2) || vi->rate <= 0) {
-                            ov_clear(&vf);
-                            vf_open = false;
-                            cur_bit_sec = -1;
-                            break;
-                        }
-                        if (vi->channels != vf_channels || vi->rate != vf_rate) {
-                            vf_channels = vi->channels;
-                            vf_rate = vi->rate;
-                            cur_bit_sec = bit_sec;
-                            got_bytes += int(r);
-                            break;
-                        }
-                    }
-                    cur_bit_sec = bit_sec;
-                    got_bytes += int(r);
-                }
-            }
-            if (bytes_per_frame > 0) {
-                int got_frames = got_bytes / bytes_per_frame;
-                if (exact_44k) {
-                    for (int i = 0; i < got_frames && i < 1024; ++i) {
-                        int16_t l = (vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2];
-                        int16_t r = (vf_channels == 1) ? raw_ogg[i] : raw_ogg[i * 2 + 1];
-                        out[i * 2]     = int16_t((int32_t(l) * 7) / 10);
-                        out[i * 2 + 1] = int16_t((int32_t(r) * 7) / 10);
-                    }
-                } else if (got_frames > 0) {
-                    for (int i = 0; i < 1024; ++i) {
-                        float src_pos = (float(i) * float(got_frames - 1)) / 1023.0f;
-                        int i0 = int(src_pos);
-                        int i1 = std::min(got_frames - 1, i0 + 1);
-                        float frac = src_pos - float(i0);
-                        int16_t l0 = (vf_channels == 1) ? raw_ogg[i0] : raw_ogg[i0 * 2];
-                        int16_t r0 = (vf_channels == 1) ? raw_ogg[i0] : raw_ogg[i0 * 2 + 1];
-                        int16_t l1 = (vf_channels == 1) ? raw_ogg[i1] : raw_ogg[i1 * 2];
-                        int16_t r1 = (vf_channels == 1) ? raw_ogg[i1] : raw_ogg[i1 * 2 + 1];
-                        float fl = float(l0) + (float(l1) - float(l0)) * frac;
-                        float fr = float(r0) + (float(r1) - float(r0)) * frac;
-                        out[i * 2]     = int16_t((int32_t(fl) * 7) / 10);
-                        out[i * 2 + 1] = int16_t((int32_t(fr) * 7) / 10);
-                    }
-                }
+        // 1. Decode looping OGG BGM (Channel A)
+        if (bgm_open && !g_psp_bgm_paused && g_psp_bgm_vol > 0) {
+            float g = bgm_track_gain * (float(g_psp_bgm_vol) / 100.0f);
+            psp_decode_ogg_chunk(bgm_vf, bgm_open, bgm_ch, bgm_rate, bgm_bit_sec,
+                                 true, bgm_loop_pcm, raw_ogg, out, g, false);
+        }
+
+        // 2. Decode one-shot OGG Jingle / Voice (Channel B)
+        if (jng_open) {
+            float g = jng_track_gain * (float(g_psp_sfx_vol) / 100.0f);
+            psp_decode_ogg_chunk(jng_vf, jng_open, jng_ch, jng_rate, jng_bit_sec,
+                                 false, 0, raw_ogg, out, g, true);
+            if (!jng_open && jng_is_important) {
+                jng_is_important = false;
+                g_psp_important_active = 0;
             }
         }
 
-        // 2. Mix up to 8 active WAV SFX voices
+        // 3. Mix up to 8 active PCM SFX voices with pitch + volume (Channel C)
+        float sfx_master = float(g_psp_sfx_vol) / 100.0f;
         if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
         for (int v = 0; v < MAX_PSP_VOICES; ++v) {
             PspSfxVoice& voice = g_psp_voices[v];
-            if (!voice.active || !voice.data) continue;
-            size_t avail = voice.total_samples - voice.pos;
-            size_t count = std::min(size_t(1024 * 2), avail);
-            for (size_t s = 0; s < count; ++s) {
-                int32_t mixed = int32_t(out[s]) + int32_t(voice.data[voice.pos + s]);
-                if (mixed > 32767) mixed = 32767;
-                else if (mixed < -32768) mixed = -32768;
-                out[s] = int16_t(mixed);
+            if (!voice.active || !voice.data || voice.total_frames == 0) continue;
+            int32_t vg256 = int32_t(voice.gain * sfx_master * 256.0f);
+            if (vg256 <= 0) {
+                voice.pos_frame += voice.step_frame * 1024.0;
+                if (voice.pos_frame >= double(voice.total_frames)) voice.active = false;
+                continue;
             }
-            voice.pos += count;
-            if (voice.pos >= voice.total_samples) {
-                voice.active = false;
+            if (voice.step_frame == 1.0) {
+                size_t pf = size_t(voice.pos_frame);
+                size_t avail = (pf < voice.total_frames) ? (voice.total_frames - pf) : 0u;
+                size_t count = std::min(size_t(1024u), avail);
+                for (size_t i = 0; i < count; ++i) {
+                    size_t si = (pf + i) * 2u;
+                    int32_t ml = int32_t(out[i * 2u]) + ((int32_t(voice.data[si]) * vg256) >> 8);
+                    int32_t mr = int32_t(out[i * 2u + 1u]) + ((int32_t(voice.data[si + 1u]) * vg256) >> 8);
+                    if (ml > 32767) ml = 32767; else if (ml < -32768) ml = -32768;
+                    if (mr > 32767) mr = 32767; else if (mr < -32768) mr = -32768;
+                    out[i * 2u] = int16_t(ml);
+                    out[i * 2u + 1u] = int16_t(mr);
+                }
+                voice.pos_frame = double(pf + count);
+                if (pf + count >= voice.total_frames) voice.active = false;
+            } else {
+                for (size_t i = 0; i < 1024u; ++i) {
+                    size_t pf = size_t(voice.pos_frame);
+                    if (pf >= voice.total_frames) {
+                        voice.active = false;
+                        break;
+                    }
+                    size_t si = pf * 2u;
+                    int32_t ml = int32_t(out[i * 2u]) + ((int32_t(voice.data[si]) * vg256) >> 8);
+                    int32_t mr = int32_t(out[i * 2u + 1u]) + ((int32_t(voice.data[si + 1u]) * vg256) >> 8);
+                    if (ml > 32767) ml = 32767; else if (ml < -32768) ml = -32768;
+                    if (mr > 32767) mr = 32767; else if (mr < -32768) mr = -32768;
+                    out[i * 2u] = int16_t(ml);
+                    out[i * 2u + 1u] = int16_t(mr);
+                    voice.pos_frame += voice.step_frame;
+                }
             }
         }
         if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
@@ -735,12 +918,42 @@ static int psp_audio_thread(SceSize args, void* argp) {
         buf_idx ^= 1;
     }
 
-    if (vf_open) ov_clear(&vf);
+    if (bgm_open) ov_clear(&bgm_vf);
+    if (jng_open) ov_clear(&jng_vf);
     return 0;
 }
 
 bool plat_audio_init(const std::string& data_root) {
     g_psp_audio_root = data_root.empty() ? "data" : data_root;
+    g_psp_loop_ms.clear();
+    g_psp_vol_map.clear();
+    g_psp_voices_set.clear();
+    g_psp_has_ext_audio = false;
+    g_psp_bgm_paused = 0;
+    g_psp_important_active = 0;
+
+    std::vector<uint8_t> raw;
+    if (plat_read_file(g_psp_audio_root + "/_loop.txt", raw)) {
+        audio_util::parse_kv_bytes(raw, g_psp_loop_ms);
+        g_psp_has_ext_audio = true;
+    }
+    raw.clear();
+    if (plat_read_file(g_psp_audio_root + "/_volume.txt", raw)) {
+        audio_util::parse_kv_bytes(raw, g_psp_vol_map);
+        g_psp_has_ext_audio = true;
+    }
+    raw.clear();
+    if (plat_read_file(g_psp_audio_root + "/_voices.txt", raw)) {
+        audio_util::parse_list_bytes(raw, g_psp_voices_set);
+        g_psp_has_ext_audio = true;
+    }
+    if (!g_psp_has_ext_audio) {
+        if (psp_file_exists(g_psp_audio_root + "/jump1.wav") ||
+            psp_file_exists(g_psp_audio_root + "/12.ogg")) {
+            g_psp_has_ext_audio = true;
+        }
+    }
+
     if (g_psp_audio_ch < 0) {
         g_psp_audio_ch = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, 1024, PSP_AUDIO_FORMAT_STEREO);
     }
@@ -802,112 +1015,274 @@ void plat_audio_shutdown() {
     for (int v = 0; v < MAX_PSP_VOICES; ++v) {
         g_psp_voices[v].active = false;
         g_psp_voices[v].data = nullptr;
-        g_psp_voices[v].total_samples = 0;
-        g_psp_voices[v].pos = 0;
+        g_psp_voices[v].total_frames = 0;
+        g_psp_voices[v].pos_frame = 0.0;
     }
     g_psp_sfx_pcm.clear();
+    g_psp_sfx_cache_bytes = 0;
     g_psp_bgm_current.clear();
     g_psp_bgm_pending.clear();
     g_psp_bgm_dirty = false;
     g_psp_bgm_stop = false;
+    g_psp_bgm_paused = 0;
+    g_psp_jingle_pending.clear();
+    g_psp_jingle_dirty = false;
+    g_psp_jingle_stop = false;
+    g_psp_important_active = 0;
 }
 
-void plat_play_sfx(const char* name) {
+static void psp_evict_sfx_cache_if_needed() {
+    while (g_psp_sfx_cache_bytes > MAX_PSP_SFX_CACHE_BYTES && g_psp_sfx_pcm.size() > 8u) {
+        std::string victim;
+        uint32_t oldest = 0xFFFFFFFFu;
+        if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
+        for (auto it = g_psp_sfx_pcm.begin(); it != g_psp_sfx_pcm.end(); ++it) {
+            if (it->second.pcm.empty()) continue;
+            bool in_use = false;
+            const int16_t* ptr = it->second.pcm.data();
+            for (int v = 0; v < MAX_PSP_VOICES; ++v) {
+                if (g_psp_voices[v].active && g_psp_voices[v].data == ptr) {
+                    in_use = true;
+                    break;
+                }
+            }
+            if (!in_use && it->second.last_use < oldest) {
+                oldest = it->second.last_use;
+                victim = it->first;
+            }
+        }
+        if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
+        if (victim.empty()) break;
+        auto vit = g_psp_sfx_pcm.find(victim);
+        if (vit != g_psp_sfx_pcm.end()) {
+            size_t b = vit->second.pcm.size() * 2u;
+            if (g_psp_sfx_cache_bytes >= b) g_psp_sfx_cache_bytes -= b;
+            else g_psp_sfx_cache_bytes = 0;
+            g_psp_sfx_pcm.erase(vit);
+        }
+    }
+}
+
+static void psp_resample_to_44k(const std::vector<int16_t>& decoded, uint32_t sample_rate,
+                                std::vector<int16_t>& out_pcm) {
+    if (sample_rate == 44100u || decoded.size() < 4u) {
+        out_pcm = decoded;
+        return;
+    }
+    size_t in_frames = decoded.size() / 2u;
+    size_t out_frames = size_t((uint64_t(in_frames) * 44100ull) / uint64_t(sample_rate));
+    if (out_frames == 0) return;
+    out_pcm.resize(out_frames * 2u);
+    for (size_t f = 0; f < out_frames; ++f) {
+        float sp = (float(f) * float(sample_rate)) / 44100.0f;
+        size_t i0 = size_t(sp);
+        if (i0 >= in_frames) i0 = in_frames - 1u;
+        size_t i1 = std::min(in_frames - 1u, i0 + 1u);
+        float frac = sp - float(i0);
+        float l = float(decoded[i0 * 2u]) + (float(decoded[i1 * 2u]) - float(decoded[i0 * 2u])) * frac;
+        float r = float(decoded[i0 * 2u + 1u]) + (float(decoded[i1 * 2u + 1u]) - float(decoded[i0 * 2u + 1u])) * frac;
+        out_pcm[f * 2u] = int16_t(l);
+        out_pcm[f * 2u + 1u] = int16_t(r);
+    }
+}
+
+static bool psp_load_wav_pcm(const std::vector<uint8_t>& raw, std::vector<int16_t>& pcm) {
+    if (raw.size() < 44u ||
+        std::memcmp(raw.data(), "RIFF", 4) != 0 ||
+        std::memcmp(raw.data() + 8, "WAVE", 4) != 0) {
+        return false;
+    }
+    bool have_fmt = false;
+    uint16_t audio_fmt = 0, ch = 0, bps = 0;
+    uint32_t sample_rate = 0;
+    size_t pos = 12;
+    while (pos + 8 <= raw.size()) {
+        uint32_t csz = 0;
+        std::memcpy(&csz, raw.data() + pos + 4, 4);
+        if (size_t(csz) > raw.size() - (pos + 8)) break;
+        if (std::memcmp(raw.data() + pos, "fmt ", 4) == 0 && csz >= 16u) {
+            std::memcpy(&audio_fmt, raw.data() + pos + 8, 2);
+            std::memcpy(&ch, raw.data() + pos + 10, 2);
+            std::memcpy(&sample_rate, raw.data() + pos + 12, 4);
+            std::memcpy(&bps, raw.data() + pos + 22, 2);
+            have_fmt = true;
+        } else if (std::memcmp(raw.data() + pos, "data", 4) == 0 &&
+                   have_fmt && audio_fmt == 1 && (bps == 16 || bps == 8) &&
+                   (ch == 1 || ch == 2) && sample_rate > 0) {
+            size_t dstart = pos + 8;
+            size_t dbytes = size_t(csz);
+            std::vector<int16_t> decoded;
+            if (bps == 16) {
+                size_t samples = dbytes / 2u;
+                if (ch == 2) {
+                    samples &= ~size_t(1u);
+                    decoded.resize(samples);
+                    if (samples > 0) std::memcpy(decoded.data(), raw.data() + dstart, samples * 2u);
+                } else {
+                    decoded.resize(samples * 2u);
+                    for (size_t s = 0; s < samples; ++s) {
+                        int16_t v = 0;
+                        std::memcpy(&v, raw.data() + dstart + s * 2u, 2);
+                        decoded[s * 2u] = v;
+                        decoded[s * 2u + 1u] = v;
+                    }
+                }
+            } else {
+                // 8-bit unsigned PCM
+                if (ch == 2) {
+                    size_t samples = dbytes & ~size_t(1u);
+                    decoded.resize(samples);
+                    for (size_t s = 0; s < samples; ++s) {
+                        decoded[s] = int16_t((int(raw[dstart + s]) - 128) << 8);
+                    }
+                } else {
+                    decoded.resize(dbytes * 2u);
+                    for (size_t s = 0; s < dbytes; ++s) {
+                        int16_t v = int16_t((int(raw[dstart + s]) - 128) << 8);
+                        decoded[s * 2u] = v;
+                        decoded[s * 2u + 1u] = v;
+                    }
+                }
+            }
+            psp_resample_to_44k(decoded, sample_rate, pcm);
+            return !pcm.empty();
+        }
+        pos += 8 + size_t(csz) + (size_t(csz) & 1u);
+    }
+    return false;
+}
+
+static bool psp_load_short_ogg_pcm(const std::string& path, std::vector<int16_t>& pcm, bool& out_too_long) {
+    out_too_long = false;
+    OggVorbis_File vf;
+    if (ov_fopen(path.c_str(), &vf) != 0) return false;
+    vorbis_info* vi = ov_info(&vf, -1);
+    if (!vi || (vi->channels != 1 && vi->channels != 2) || vi->rate <= 0) {
+        ov_clear(&vf);
+        return false;
+    }
+    ogg_int64_t total_pcm = ov_pcm_total(&vf, -1);
+    if (total_pcm < 0 || total_pcm > ogg_int64_t(vi->rate) * 2) {
+        // Longer than 2 seconds -> stream on Channel B to save PSP-1000 RAM!
+        out_too_long = true;
+        ov_clear(&vf);
+        return false;
+    }
+    std::vector<int16_t> decoded;
+    decoded.reserve(size_t(total_pcm) * 2u);
+    int16_t tmp[1024];
+    int bit_sec = 0;
+    for (;;) {
+        long r = ov_read(&vf, reinterpret_cast<char*>(tmp), sizeof(tmp), 0, 2, 1, &bit_sec);
+        if (r == 0) break;
+        if (r < 0) {
+            if (r == OV_HOLE) continue;
+            break;
+        }
+        size_t ns = size_t(r) / 2u;
+        if (vi->channels == 2) {
+            for (size_t i = 0; i < ns; ++i) decoded.push_back(tmp[i]);
+        } else {
+            for (size_t i = 0; i < ns; ++i) {
+                decoded.push_back(tmp[i]);
+                decoded.push_back(tmp[i]);
+            }
+        }
+    }
+    uint32_t rate = uint32_t(vi->rate);
+    ov_clear(&vf);
+    if (decoded.empty()) return false;
+    psp_resample_to_44k(decoded, rate, pcm);
+    return !pcm.empty();
+}
+
+static void psp_queue_jingle(const std::string& path, float gain, bool important) {
+    if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
+    g_psp_jingle_pending = path;
+    g_psp_jingle_pending_gain = gain;
+    g_psp_jingle_pending_important = important;
+    g_psp_jingle_dirty = true;
+    g_psp_jingle_stop = false;
+    if (important) g_psp_important_active = 1;
+    if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
+}
+
+void plat_play_sfx_pitch(const char* name, float pitch) {
     if (!name || !name[0] || g_psp_audio_ch < 0) return;
+    if (pitch < 0.25f) pitch = 0.25f;
+    if (pitch > 3.0f) pitch = 3.0f;
+
     std::string key(name);
     auto it = g_psp_sfx_pcm.find(key);
     if (it == g_psp_sfx_pcm.end()) {
+        CachedSfx entry;
+        entry.gain = audio_util::compute_track_gain(g_psp_vol_map, key);
         std::vector<uint8_t> raw;
-        std::string p1 = g_psp_audio_root + "/" + key + ".wav";
-        std::string p2 = g_psp_audio_root + "/sounds/" + key + ".wav";
-        bool ok = plat_read_file(p1, raw) || plat_read_file(p2, raw);
-        std::vector<int16_t> pcm;
-        if (ok && raw.size() >= 44u &&
-            std::memcmp(raw.data(), "RIFF", 4) == 0 &&
-            std::memcmp(raw.data() + 8, "WAVE", 4) == 0) {
-            bool have_fmt = false;
-            uint16_t audio_fmt = 0, ch = 0, bps = 0;
-            uint32_t sample_rate = 0;
-            size_t pos = 12;
-            while (pos + 8 <= raw.size()) {
-                uint32_t csz = 0;
-                std::memcpy(&csz, raw.data() + pos + 4, 4);
-                if (size_t(csz) > raw.size() - (pos + 8)) break;
-                if (std::memcmp(raw.data() + pos, "fmt ", 4) == 0 && csz >= 16u) {
-                    std::memcpy(&audio_fmt, raw.data() + pos + 8, 2);
-                    std::memcpy(&ch, raw.data() + pos + 10, 2);
-                    std::memcpy(&sample_rate, raw.data() + pos + 12, 4);
-                    std::memcpy(&bps, raw.data() + pos + 22, 2);
-                    have_fmt = true;
-                } else if (std::memcmp(raw.data() + pos, "data", 4) == 0 &&
-                           have_fmt && audio_fmt == 1 && bps == 16 &&
-                           (ch == 1 || ch == 2) && sample_rate > 0) {
-                    size_t dstart = pos + 8;
-                    size_t dbytes = size_t(csz);
-                    size_t samples = dbytes / 2u;
-                    std::vector<int16_t> decoded;
-                    if (ch == 2) {
-                        samples &= ~size_t(1u);
-                        decoded.resize(samples);
-                        if (samples > 0) {
-                            std::memcpy(decoded.data(), raw.data() + dstart, samples * 2u);
-                        }
-                    } else {
-                        decoded.resize(samples * 2u);
-                        for (size_t s = 0; s < samples; ++s) {
-                            int16_t v = 0;
-                            std::memcpy(&v, raw.data() + dstart + s * 2u, 2);
-                            decoded[s * 2u] = v;
-                            decoded[s * 2u + 1u] = v;
-                        }
-                    }
-                    if (sample_rate == 44100u || decoded.size() < 4u) {
-                        pcm.swap(decoded);
-                    } else {
-                        size_t in_frames = decoded.size() / 2u;
-                        size_t out_frames = size_t((uint64_t(in_frames) * 44100ull) / uint64_t(sample_rate));
-                        if (out_frames > 0) {
-                            pcm.resize(out_frames * 2u);
-                            for (size_t f = 0; f < out_frames; ++f) {
-                                float sp = (float(f) * float(sample_rate)) / 44100.0f;
-                                size_t i0 = size_t(sp);
-                                if (i0 >= in_frames) i0 = in_frames - 1u;
-                                size_t i1 = std::min(in_frames - 1u, i0 + 1u);
-                                float frac = sp - float(i0);
-                                float l = float(decoded[i0 * 2u]) + (float(decoded[i1 * 2u]) - float(decoded[i0 * 2u])) * frac;
-                                float r = float(decoded[i0 * 2u + 1u]) + (float(decoded[i1 * 2u + 1u]) - float(decoded[i0 * 2u + 1u])) * frac;
-                                pcm[f * 2u] = int16_t(l);
-                                pcm[f * 2u + 1u] = int16_t(r);
-                            }
-                        }
-                    }
-                    break;
+        std::string w1 = g_psp_audio_root + "/" + key + ".wav";
+        std::string w2 = g_psp_audio_root + "/sounds/" + key + ".wav";
+        bool loaded = false;
+        if (plat_read_file(w1, raw) || plat_read_file(w2, raw)) {
+            loaded = psp_load_wav_pcm(raw, entry.pcm);
+        }
+        if (!loaded) {
+            std::string o1 = g_psp_audio_root + "/" + key + ".ogg";
+            std::string o2 = g_psp_audio_root + "/sounds/" + key + ".ogg";
+            std::string ogg_path;
+            if (psp_file_exists(o1)) ogg_path = o1;
+            else if (psp_file_exists(o2)) ogg_path = o2;
+            if (!ogg_path.empty()) {
+                bool too_long = false;
+                if (psp_load_short_ogg_pcm(ogg_path, entry.pcm, too_long)) {
+                    loaded = true;
+                } else if (too_long) {
+                    entry.stream_ogg_path = ogg_path;
+                    loaded = true;
                 }
-                pos += 8 + size_t(csz) + (size_t(csz) & 1u);
             }
         }
-        it = g_psp_sfx_pcm.emplace(key, std::move(pcm)).first;
+        if (!loaded) {
+            audio_util::synth_fallback_sfx(key, entry.pcm);
+        }
+        g_psp_sfx_cache_bytes += entry.pcm.size() * 2u;
+        entry.last_use = ++g_psp_sfx_use_tick;
+        it = g_psp_sfx_pcm.emplace(key, std::move(entry)).first;
+        psp_evict_sfx_cache_if_needed();
+        it = g_psp_sfx_pcm.find(key);
+        if (it == g_psp_sfx_pcm.end()) return;
+    } else {
+        it->second.last_use = ++g_psp_sfx_use_tick;
     }
-    const std::vector<int16_t>& buf = it->second;
-    if (buf.empty()) return;
+
+    if (!it->second.stream_ogg_path.empty()) {
+        psp_queue_jingle(it->second.stream_ogg_path, it->second.gain, false);
+        return;
+    }
+    const std::vector<int16_t>& buf = it->second.pcm;
+    if (buf.size() < 2u) return;
 
     if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
     int slot = -1;
-    size_t oldest_pos = 0;
+    double oldest_pos = -1.0;
     int oldest_slot = 0;
     for (int v = 0; v < MAX_PSP_VOICES; ++v) {
         if (!g_psp_voices[v].active) { slot = v; break; }
-        if (g_psp_voices[v].pos >= oldest_pos) {
-            oldest_pos = g_psp_voices[v].pos;
+        if (g_psp_voices[v].pos_frame >= oldest_pos) {
+            oldest_pos = g_psp_voices[v].pos_frame;
             oldest_slot = v;
         }
     }
     if (slot < 0) slot = oldest_slot;
     g_psp_voices[slot].data = buf.data();
-    g_psp_voices[slot].total_samples = buf.size();
-    g_psp_voices[slot].pos = 0;
+    g_psp_voices[slot].total_frames = buf.size() / 2u;
+    g_psp_voices[slot].pos_frame = 0.0;
+    g_psp_voices[slot].step_frame = double(pitch);
+    g_psp_voices[slot].gain = it->second.gain;
     g_psp_voices[slot].active = true;
     if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
+}
+
+void plat_play_sfx(const char* name) {
+    plat_play_sfx_pitch(name, 1.0f);
 }
 
 void plat_play_bgm(const char* name) {
@@ -916,24 +1291,94 @@ void plat_play_bgm(const char* name) {
         return;
     }
     if (g_psp_audio_ch < 0) return;
+    if (g_psp_important_active) return; // GM8.2 play_music.gml: if (!global.importantsound)
     std::string track(name);
-    if (track == g_psp_bgm_current) return;
+    if (track == g_psp_bgm_current) {
+        g_psp_bgm_paused = 0;
+        return;
+    }
     g_psp_bgm_current = track;
+    g_psp_bgm_paused = 0;
     std::string path = g_psp_audio_root + "/" + track + ".ogg";
+    if (!psp_file_exists(path)) {
+        std::string p2 = g_psp_audio_root + "/music/" + track + ".ogg";
+        if (psp_file_exists(p2)) path = p2;
+    }
+    float loop_ms = 0.0f;
+    auto lit = g_psp_loop_ms.find(track);
+    if (lit != g_psp_loop_ms.end()) loop_ms = lit->second;
+    float gain = audio_util::compute_track_gain(g_psp_vol_map, track);
+
     if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
     g_psp_bgm_pending = path;
+    g_psp_bgm_pending_loop_ms = loop_ms;
+    g_psp_bgm_pending_gain = gain;
     g_psp_bgm_dirty = true;
     g_psp_bgm_stop = false;
     if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
 }
 
+void plat_pause_bgm() {
+    g_psp_bgm_paused = 1;
+}
+
+void plat_resume_bgm() {
+    g_psp_bgm_paused = 0;
+}
+
 void plat_stop_bgm() {
     g_psp_bgm_current.clear();
+    g_psp_bgm_paused = 0;
     if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
     g_psp_bgm_stop = true;
     g_psp_bgm_dirty = false;
     if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
 }
+
+void plat_play_important(const char* name) {
+    plat_stop_bgm();
+    if (!name || !name[0] || g_psp_audio_ch < 0) return;
+    std::string key(name);
+    std::string o1 = g_psp_audio_root + "/" + key + ".ogg";
+    std::string o2 = g_psp_audio_root + "/sounds/" + key + ".ogg";
+    std::string path;
+    if (psp_file_exists(o1)) path = o1;
+    else if (psp_file_exists(o2)) path = o2;
+    if (!path.empty()) {
+        float gain = audio_util::compute_track_gain(g_psp_vol_map, key);
+        psp_queue_jingle(path, gain, true);
+    } else {
+        plat_play_sfx(name);
+    }
+}
+
+void plat_stop_jingle() {
+    g_psp_important_active = 0;
+    if (g_psp_audio_sema >= 0) sceKernelWaitSema(g_psp_audio_sema, 1, nullptr);
+    g_psp_jingle_stop = true;
+    g_psp_jingle_dirty = false;
+    if (g_psp_audio_sema >= 0) sceKernelSignalSema(g_psp_audio_sema, 1);
+}
+
+bool plat_is_important_playing() {
+    return g_psp_important_active != 0;
+}
+
+void plat_set_bgm_volume(int vol_0_100) {
+    if (vol_0_100 < 0) vol_0_100 = 0;
+    if (vol_0_100 > 100) vol_0_100 = 100;
+    g_psp_bgm_vol = vol_0_100;
+}
+
+void plat_set_sfx_volume(int vol_0_100) {
+    if (vol_0_100 < 0) vol_0_100 = 0;
+    if (vol_0_100 > 100) vol_0_100 = 100;
+    g_psp_sfx_vol = vol_0_100;
+}
+
+int plat_get_bgm_volume() { return int(g_psp_bgm_vol); }
+int plat_get_sfx_volume() { return int(g_psp_sfx_vol); }
+bool plat_audio_has_external_data() { return g_psp_has_ext_audio; }
 
 } // namespace iwbtgr
 

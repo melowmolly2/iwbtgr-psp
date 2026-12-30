@@ -276,6 +276,7 @@ private:
     void flush_pending_spawns();
     void on_boss_defeated(uint16_t orb_bit, const char* banner,
                           int story_room, bool use_story_xy, float story_x, float story_y);
+    const char* room_song_for_current_view() const;
 
     // Phase 1 GM8.2 Boss Parity (src/core/bosses.cpp)
     void spawn_boss_eb_ex(float ex, float ey, float vx, float vy, int sid,

@@ -315,7 +315,8 @@ enum ObjType {
     OBJ_GUY_BOUNCE_BULLET = 194,
     OBJ_GUY_TOOTH = 195,
     OBJ_GUY_BROW = 196,
-    OBJ_GUY_FIRE_PILLAR = 197
+    OBJ_GUY_FIRE_PILLAR = 197,
+    OBJ_MUSIC_CHANGER = 198
 };
 
 enum BossOrbFlags {

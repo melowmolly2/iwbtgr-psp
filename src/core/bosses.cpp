@@ -170,6 +170,7 @@ void GameEngine::step_boss_dracula(RuntimeInstance& inst) {
         if (inst.timer >= 2000) {
             inst.sub_state = 1;
             inst.timer = 95;
+            plat_play_bgm("draculafight");
             if (spr_dracula_ >= 0) inst.sprite_id = spr_dracula_;
             inst.xscale = 3.0f;
             inst.yscale = 3.0f;
@@ -190,6 +191,7 @@ void GameEngine::step_boss_dracula(RuntimeInstance& inst) {
             inst.flags |= FLAG_VISIBLE;
             inst.vulnerable = false;
             inst.flags &= ~FLAG_KILLER;
+            plat_play_sfx("teleport");
         }
         if (inst.timer == 150) {
             inst.vulnerable = true;
@@ -310,6 +312,7 @@ void GameEngine::step_boss_birdo(RuntimeInstance& inst) {
                     FLAG_VISIBLE | FLAG_PLATFORM | ((inst.phase == 3) ? static_cast<uint32_t>(FLAG_KILLER) : 0u), 700);
                 egg.hspeed = (inst.phase >= 2) ? -3.0f : -1.0f;
                 egg.phase = inst.phase;
+                plat_play_sfx("spitfire");
             }
         } else {
             // Vertical oscillation scaled by phase when mouth closed
@@ -337,6 +340,7 @@ void GameEngine::step_boss_birdo(RuntimeInstance& inst) {
             int lsid = (spr_laza_ >= 0) ? spr_laza_ : ((spr_fireball_ >= 0) ? spr_fireball_ : spr_cherry_);
             spawn_boss_eb_ex(inst.x - 50.0f, inst.y - 570.0f, mmf_speed(-75.0f), 0.0f, lsid);
             spawn_boss_eb_ex(inst.x + 10.0f, inst.y - 546.0f, mmf_speed(-75.0f), 0.0f, lsid);
+            plat_play_sfx("quicklaser");
             inst.alarm[1] = 200;
         }
 
@@ -408,6 +412,7 @@ void GameEngine::step_boss_clown_car(RuntimeInstance& inst) {
             }
             if (inst.timer >= 675) {
                 inst.sub_state = 1;
+                plat_play_bgm("bowsernormal");
                 inst.vspeed = 0.0f;
                 inst.y = 208.5f;
                 inst.x = 672.0f;
@@ -710,6 +715,8 @@ void GameEngine::step_boss_kraidgief(RuntimeInstance& inst) {
         if (inst.y <= 384.0f) {
             inst.y = 384.0f;
             inst.sub_state = 1;
+            plat_play_bgm("Battle 3");
+            plat_play_sfx("kraidgiefroar");
             inst.phase = 0;
             inst.timer = 2000;
             inst.flags |= FLAG_KILLER;
@@ -953,6 +960,7 @@ void GameEngine::step_boss_dragon(RuntimeInstance& inst) {
         if (inst.y >= 128.0f) {
             inst.y = 128.0f;
             inst.sub_state = 2;
+            plat_play_bgm("megamanboss");
             inst.phase = 0; // 0=left, 1=devilism->right, 2=right, 3=devilism->left, 4=left2, 5=final chase
             inst.vulnerable = true;
             inst.flags |= FLAG_KILLER;
@@ -980,6 +988,7 @@ void GameEngine::step_boss_dragon(RuntimeInstance& inst) {
                 float oy = inst.y + 44.0f * inst.yscale;
                 float base = std::atan2(player_.y - oy, player_.x - ox);
                 spawn_boss_eb_ex(ox, oy, std::cos(base) * 5.2f, std::sin(base) * 5.2f, dsid);
+                plat_play_sfx("fire");
                 inst.param_i = 90; // mouth open / DragonFace vulnerable window
                 if (inst.timer == 300) inst.timer = 120;
             }

@@ -366,6 +366,24 @@ static int run_headless_test(const std::string& assets_root) {
     std::printf("PASS: AscentSpeedMod accelerated AscentPlatform (mods=%d->%d, vspeed=%.2f)\n",
                 mods_before, mods_after, ap_vspd);
 
+    // Verify musicChanger objects loaded in rMetroid (room 5) + audio volume API
+    engine.change_room(5, true, 632.0f, true, 1520.0f, 0.0f, 0.0f, false);
+    if (count_obj(OBJ_MUSIC_CHANGER) != 5) {
+        std::fprintf(stderr, "FAIL: expected 5 musicChanger in rMetroid, got %d\n",
+                     count_obj(OBJ_MUSIC_CHANGER));
+        return 1;
+    }
+    plat_set_bgm_volume(60);
+    plat_set_sfx_volume(90);
+    if (plat_get_bgm_volume() != 60 || plat_get_sfx_volume() != 90) {
+        std::fprintf(stderr, "FAIL: audio volume API mismatch (%d, %d)\n",
+                     plat_get_bgm_volume(), plat_get_sfx_volume());
+        return 1;
+    }
+    plat_set_bgm_volume(70);
+    plat_set_sfx_volume(80);
+    std::printf("PASS: musicChanger (5 in rMetroid) & audio volume API verified\n");
+
     // Verify Mecha Dragon AI (rGuyRoad, room 9)
     engine.change_room(9, true, 23680.0f, true, 480.0f, 0.0f, 0.0f, false);
     bool dragon_fired = false;

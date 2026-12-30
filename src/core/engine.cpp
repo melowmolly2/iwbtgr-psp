@@ -293,14 +293,9 @@ bool GameEngine::load_room_by_id(int room_id) {
         return false;
     }
 
-    // Room BGM hook (matches real IWBTGR 1.5.3 data/*.ogg filenames)
-    static const char* room_bgm[22] = {
-        "ghoulsandgoblins (2)", "megaman1", "zelda", "gradius", "ghoulsandgoblins (2)", "tourian",
-        "001 BionicCommando (2)", "castlevania", "castleenterance", "megamanboss", "bowsernormal", "Battle 3",
-        "draculafight", "ikaruga", "megaman2", "zeldamusic (2)", "DuckTales", "kirby",
-        "contra", "bossrush", "zel3-ending", "montyontherun (2)"
-    };
-    if (room_id >= 0 && room_id < 22) plat_play_bgm(room_bgm[room_id]);
+    // Room BGM hook (matches GM8.2 room_song.gml verbatim)
+    plat_stop_jingle();
+    plat_play_bgm(room_song_for_current_view());
 
     // Locate playerStart fallback spawn coordinates
     spawn_x_ = 400.0f;
@@ -802,6 +797,10 @@ void GameEngine::reset_room_instances() {
             inst.flags |= FLAG_PLATFORM;
             inst.active = false;
         }
+        if (inst.obj_type == OBJ_MUSIC_CHANGER) {
+            inst.flags &= ~FLAG_VISIBLE;
+            inst.active = false;
+        }
         if (inst.obj_type == OBJ_ASCENT_SPEED_MOD) {
             // AscentSpeedMod.gml Create_0: image_xscale = 2; image_yscale = 13/32; invisible trigger
             inst.xscale = 2.0f;
@@ -1113,11 +1112,13 @@ void GameEngine::load_from_save() {
 }
 
 void GameEngine::restart_from_save() {
+    plat_stop_jingle();
     if (boss_rush_mode_) {
         if (current_room_id_ != 19) load_room_by_id(19);
         reset_room_instances();
         spawn_player(spawn_x_, spawn_y_);
         update_camera();
+        plat_play_bgm(room_song_for_current_view());
         return;
     }
     if (session_has_save_ && save_.valid) {
@@ -1133,12 +1134,64 @@ void GameEngine::restart_from_save() {
         spawn_player(spawn_x_, spawn_y_);
     }
     update_camera();
+    plat_play_bgm(room_song_for_current_view());
+}
+
+const char* GameEngine::room_song_for_current_view() const {
+    static const char* kMcSongs[5] = {
+        "", "tetrismusic (2)", "motherbrain", "itemroom", "tourianescape (2)"
+    };
+    for (size_t i = 0; i < instances_.size(); ++i) {
+        const RuntimeInstance& inst = instances_[i];
+        if (!inst.exists || inst.obj_type != OBJ_MUSIC_CHANGER) continue;
+        if (inst.x >= cam_x_ && inst.x <= cam_x_ + VIRTUAL_W &&
+            inst.y >= cam_y_ && inst.y <= cam_y_ + VIRTUAL_H) {
+            int si = std::max(0, std::min(4, int(inst.param_i)));
+            return kMcSongs[si];
+        }
+    }
+    static const char* room_bgm[22] = {
+        "12",                     // 0: rGuy1
+        "001 megaman2",           // 1: rMegaman
+        "zeldamusic (2)",         // 2: rZelda
+        "kirby",                  // 3: rKraidgiefLair
+        "ghoulsandgoblins (2)",   // 4: rGraveyard
+        "tourian",                // 5: rMetroid
+        "001 BionicCommando (2)", // 6: rFactoryOutskirts
+        "castlevania",            // 7: rCastlevania
+        "castleenterance",        // 8: rGuyEntrance
+        "DuckTales",              // 9: rGuyRoad
+        "001 megaman2",           // 10: rBowserBoss
+        "",                       // 11: rKraidgiefBoss
+        "",                       // 12: rDraculaBoss
+        "",                       // 13: rMechaBirdoBoss
+        "montyontherun (2)",      // 14: rGuyFortress1
+        "montyontherun (2)",      // 15: rGuyLabyrinth
+        "montyontherun (2)",      // 16: rGuyFortress2
+        "bolbox",                 // 17: rGuyTower
+        "bolbox",                 // 18: rGuyBoss
+        "bossrush",               // 19: rBossRush
+        "mariofall",              // 20: rEnding
+        ""                        // 21: rCredits
+    };
+    if (current_room_id_ >= 0 && current_room_id_ < 22) return room_bgm[current_room_id_];
+    return "";
 }
 
 void GameEngine::on_boss_defeated(uint16_t orb_bit, const char* banner,
                                   int story_room, bool use_story_xy,
                                   float story_x, float story_y) {
     boss_orbs_ |= orb_bit;
+    const char* orb_fanfare = nullptr;
+    if (orb_bit == ORB_TYSON) orb_fanfare = "tysonorb";
+    else if (orb_bit == ORB_BOWSER) orb_fanfare = "bowserorb";
+    else if (orb_bit == ORB_KRAIDGIEF) orb_fanfare = "zanbeat";
+    else if (orb_bit == ORB_DRACULA) orb_fanfare = "itemget";
+    else if (orb_bit == ORB_BIRDO) orb_fanfare = "birdoorb";
+    else if (orb_bit == ORB_MOTHER) orb_fanfare = "motherorb (2)";
+    else if (orb_bit == ORB_DRAGON) orb_fanfare = "megawin";
+    else if (orb_bit == ORB_GUY) orb_fanfare = "item get 1";
+
     const char* final_banner = banner;
     if (boss_rush_mode_) {
         if ((boss_orbs_ & 0xFFu) == 0xFFu) {
@@ -1155,6 +1208,7 @@ void GameEngine::on_boss_defeated(uint16_t orb_bit, const char* banner,
                         0.0f, 0.0f, !use_story_xy);
         }
     }
+    if (orb_fanfare) plat_play_important(orb_fanfare);
     banner_text_ = final_banner;
     banner_timer_ = (orb_bit == ORB_GUY) ? 240 : 120;
 }
@@ -1400,6 +1454,10 @@ void GameEngine::kill_player() {
     game_over_active_ = true;
     game_over_timer_ = 0;
     plat_play_sfx("splatter");
+    // GM8.2 gameOver.gml: stop BGM in rGuyBoss, pause elsewhere, play "28" game-over jingle
+    if (current_room_id_ == 18) plat_stop_bgm();
+    else plat_pause_bgm();
+    plat_play_sfx("28");
 
     blood_emitting_ = true;
     blood_emit_timer_ = 12;
@@ -1424,6 +1482,7 @@ void GameEngine::fire_user0(RuntimeInstance& inst) {
             inst.save_timer = 50;
             inst.image_index = 1.0f;
             inst.image_speed = 1.0f / 50.0f;
+            plat_play_sfx("click");
             save_game(player_.x, player_.y);
         }
     } else if (inst.obj_type == OBJ_FIRST_ROOM_SPIKE) {
@@ -2001,16 +2060,42 @@ void GameEngine::step_title() {
 }
 
 void GameEngine::step_paused() {
-    const int items = 6;
-    if (pressed_ & BTN_UP) pause_cursor_ = (pause_cursor_ + items - 1) % items;
-    if (pressed_ & BTN_DOWN) pause_cursor_ = (pause_cursor_ + 1) % items;
+    const int items = 8;
+    if (pressed_ & BTN_UP) {
+        pause_cursor_ = (pause_cursor_ + items - 1) % items;
+        plat_play_sfx("click");
+    }
+    if (pressed_ & BTN_DOWN) {
+        pause_cursor_ = (pause_cursor_ + 1) % items;
+        plat_play_sfx("click");
+    }
     if (pressed_ & BTN_PAUSE) {
         state_ = STATE_PLAYING;
+        plat_resume_bgm();
         return;
     }
+    if (pause_cursor_ == 5) {
+        if (pressed_ & BTN_LEFT) {
+            plat_set_bgm_volume(plat_get_bgm_volume() - 10);
+            plat_play_sfx("click");
+        } else if (pressed_ & BTN_RIGHT) {
+            plat_set_bgm_volume(plat_get_bgm_volume() + 10);
+            plat_play_sfx("click");
+        }
+    } else if (pause_cursor_ == 6) {
+        if (pressed_ & BTN_LEFT) {
+            plat_set_sfx_volume(plat_get_sfx_volume() - 10);
+            plat_play_sfx("click");
+        } else if (pressed_ & BTN_RIGHT) {
+            plat_set_sfx_volume(plat_get_sfx_volume() + 10);
+            plat_play_sfx("click");
+        }
+    }
     if (pressed_ & BTN_JUMP) {
-        if (pause_cursor_ == 0) state_ = STATE_PLAYING;
-        else if (pause_cursor_ == 1) {
+        if (pause_cursor_ == 0) {
+            state_ = STATE_PLAYING;
+            plat_resume_bgm();
+        } else if (pause_cursor_ == 1) {
             restart_from_save();
             state_ = STATE_PLAYING;
         } else if (pause_cursor_ == 2) {
@@ -2020,13 +2105,22 @@ void GameEngine::step_paused() {
         } else if (pause_cursor_ == 3) {
             set_bot_enabled(!bot_enabled_);
             state_ = STATE_PLAYING;
+            plat_resume_bgm();
         } else if (pause_cursor_ == 4) {
             display_mode_ = (display_mode_ == DISPLAY_LETTERBOX) ? DISPLAY_STRETCH : DISPLAY_LETTERBOX;
         } else if (pause_cursor_ == 5) {
+            plat_set_bgm_volume((plat_get_bgm_volume() > 0) ? 0 : 70);
+            plat_play_sfx("click");
+        } else if (pause_cursor_ == 6) {
+            plat_set_sfx_volume((plat_get_sfx_volume() > 0) ? 0 : 80);
+            plat_play_sfx("click");
+        } else if (pause_cursor_ == 7) {
             bot_enabled_ = false;
             tas_.stop();
             state_ = STATE_TITLE;
             title_cursor_ = 0;
+            plat_stop_jingle();
+            plat_play_bgm("zelda");
         }
     }
 }
@@ -2035,6 +2129,8 @@ void GameEngine::step_playing() {
     if (pressed_ & BTN_PAUSE) {
         state_ = STATE_PAUSED;
         pause_cursor_ = 0;
+        plat_pause_bgm();
+        plat_play_sfx("click");
         return;
     }
     if (pressed_ & BTN_RESTART) {
@@ -3402,6 +3498,26 @@ void GameEngine::step_instances() {
             }
         }
 
+        // musicChanger.gml: switch BGM when inside current screen view
+        if (inst.obj_type == OBJ_MUSIC_CHANGER) {
+            static const char* kMcSongs[5] = {
+                "", "tetrismusic (2)", "motherbrain", "itemroom", "tourianescape (2)"
+            };
+            bool in_v = (inst.x >= cam_x_ && inst.x <= cam_x_ + VIRTUAL_W &&
+                         inst.y >= cam_y_ && inst.y <= cam_y_ + VIRTUAL_H);
+            if (in_v) {
+                if (!inst.active) {
+                    int si = std::max(0, std::min(4, int(inst.param_i)));
+                    plat_play_bgm(kMcSongs[si]);
+                    inst.active = true;
+                }
+            } else if (inst.active) {
+                inst.active = false;
+                plat_play_bgm(room_song_for_current_view());
+            }
+            continue;
+        }
+
         // AscentSpeedMod.gml: touching it speeds up AscentPlatform by vspeed -= 1 and destroys self
         if (inst.obj_type == OBJ_ASCENT_SPEED_MOD && player_.alive) {
             int msid = (inst.mask_id >= 0) ? inst.mask_id : inst.sprite_id;
@@ -4532,25 +4648,34 @@ void GameEngine::render() {
         int mx = std::max(8, (PSP_W - int(std::strlen(mem)) * 8) / 2);
         plat_draw_text_screen(mx, 254, mem, make_rgba(110, 180, 130), 1);
     } else if (state_ == STATE_PAUSED) {
-        plat_draw_rect_screen(124, 42, 232, 188, make_rgba(0, 0, 0, 225));
-        plat_draw_text_screen(216, 52, "PAUSED", make_rgba(255, 255, 255), 1);
-        const char* opts[6] = {
+        plat_draw_rect_screen(112, 26, 256, 224, make_rgba(0, 0, 0, 230));
+        plat_draw_text_screen(216, 36, "PAUSED", make_rgba(255, 255, 255), 1);
+        char bgm_opt[32], sfx_opt[32];
+        std::snprintf(bgm_opt, sizeof(bgm_opt), "BGM VOL: <%3d%%>", plat_get_bgm_volume());
+        std::snprintf(sfx_opt, sizeof(sfx_opt), "SFX VOL: <%3d%%>", plat_get_sfx_volume());
+        const char* opts[8] = {
             "RESUME",
             "RETRY SAVE",
             "BOSS RUSH",
             bot_enabled_ ? "BOT AUTO-PLAY: ON" : "BOT AUTO-PLAY: OFF",
             (display_mode_ == DISPLAY_LETTERBOX) ? "ASPECT: LETTERBOX" : "ASPECT: STRETCH",
+            bgm_opt,
+            sfx_opt,
             "TITLE MENU"
         };
-        for (int i = 0; i < 6; ++i) {
+        for (int i = 0; i < 8; ++i) {
             bool sel = (i == pause_cursor_);
             uint32_t col = sel ? make_rgba(255, 255, 100) : make_rgba(200, 200, 200);
-            if (sel) plat_draw_text_screen(142, 74 + i * 18, ">", col, 1);
-            plat_draw_text_screen(156, 74 + i * 18, opts[i], col, 1);
+            if (sel) plat_draw_text_screen(130, 56 + i * 17, ">", col, 1);
+            plat_draw_text_screen(144, 56 + i * 17, opts[i], col, 1);
         }
-        char dline[48];
+        char dline[64];
         std::snprintf(dline, sizeof(dline), "DEATHS: %d  DIFF: %d", deaths_, diff_);
-        plat_draw_text_screen(164, 200, dline, make_rgba(180, 180, 200), 1);
+        plat_draw_text_screen(154, 200, dline, make_rgba(180, 180, 200), 1);
+        const char* amode = plat_audio_has_external_data()
+                                ? "AUDIO: GM8.2 DATA/"
+                                : "AUDIO: RETRO SYNTH";
+        plat_draw_text_screen(154, 216, amode, make_rgba(130, 210, 150), 1);
     }
 
     plat_end_frame();
