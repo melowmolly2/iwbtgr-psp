@@ -897,17 +897,8 @@ void GameEngine::step_boss_mother_brain(RuntimeInstance& inst) {
             inst.timer = 0;
         }
     } else if (inst.sub_state == 1 && player_.alive) {
-        if (++inst.timer % 65 == 0) {
-            int msid = (spr_fireball_ >= 0) ? spr_fireball_ : spr_cherry_;
-            float ox = inst.x + 64.0f;
-            float oy = inst.y + 48.0f;
-            float base = std::atan2(player_.y - oy, player_.x - ox);
-            spawn_boss_eb_ex(ox, oy, std::cos(base) * 4.6f, std::sin(base) * 4.6f, msid);
-            if (inst.hp <= 20) {
-                spawn_boss_eb_ex(ox, oy, std::cos(base - 0.25f) * 4.2f, std::sin(base - 0.25f) * 4.2f, spr_cherry_);
-                spawn_boss_eb_ex(ox, oy, std::cos(base + 0.25f) * 4.2f, std::sin(base + 0.25f) * 4.2f, spr_cherry_);
-            }
-        }
+        // GM8.2 MommyThinker.gml: Mother Brain's room attacks come from TourianTurret & SpaghettiosDispenser
+        ++inst.timer;
     } else if (inst.sub_state == 2) {
         // Death flash (30 frames), then Tourian Escape or Boss Rush clear
         ++inst.timer;
@@ -917,8 +908,23 @@ void GameEngine::step_boss_mother_brain(RuntimeInstance& inst) {
                 on_boss_defeated(ORB_MOTHER, "MOTHER BRAIN DEFEATED!", 6, true, 928.0f, 3600.0f);
                 return;
             }
-            inst.sub_state = 3; // Tourian Escape climax (150 frames = 3s falling debris)
-            inst.timer = 150;
+            // GM8.2 MommyThinker.gml: destroy Tourian turrets, spaghettios, and pre-escape musicChangers,
+            // and sink MotherBrainPlatform out of the x=96..192 escape shaft
+            for (size_t j = 0; j < instances_.size(); ++j) {
+                RuntimeInstance& o = instances_[j];
+                if (!o.exists) continue;
+                if (o.obj_type == OBJ_TOURIAN_TURRET ||
+                    o.obj_type == OBJ_SPAGHETTIOS_DISPENSER ||
+                    o.obj_type == OBJ_SPAGHETTIO ||
+                    (o.obj_type == OBJ_MUSIC_CHANGER && o.x < 2400.0f)) {
+                    o.exists = false;
+                } else if (o.obj_type == OBJ_MOTHER_BRAIN_PLATFORM) {
+                    o.vspeed = mmf_speed(15.0f);
+                    o.sub_state = 1;
+                }
+            }
+            inst.sub_state = 3; // Authentic Tourian Escape (3000 frames)
+            inst.timer = 3000;
             inst.flags &= ~FLAG_VISIBLE;
             inst.flags &= ~FLAG_KILLER;
             plat_play_bgm("tourianescape (2)");
@@ -927,16 +933,17 @@ void GameEngine::step_boss_mother_brain(RuntimeInstance& inst) {
         }
     } else if (inst.sub_state == 3 && player_.alive) {
         --inst.timer;
-        // Falling TourianDebris
+        // Falling TourianDebris across current view
         if (inst.timer % 25 == 0) {
             int dsid = (spr_tourian_debris_ >= 0) ? spr_tourian_debris_ : spr_cherry_;
             float dx = cam_x_ + float(next_rng() % 760) + 20.0f;
             spawn_boss_eb_ex(dx, cam_y_ + 8.0f, 0.0f, 5.0f, dsid);
         }
-        // Complete escape once Kid reaches the right escape shaft or survives the escape rumble
-        if (player_.x >= 2400.0f || inst.timer <= 0) {
+        // GM8.2 timeout death: paintboom + kill_player()
+        if (inst.timer <= 0) {
             inst.exists = false;
-            on_boss_defeated(ORB_MOTHER, "MOTHER BRAIN DEFEATED!", 6, true, 928.0f, 3600.0f);
+            plat_play_sfx("paintboom");
+            kill_player();
             return;
         }
     }
@@ -1897,9 +1904,66 @@ void GameEngine::render_boss_overlays() {
         } else if (inst.obj_type == OBJ_MOTHER_BRAIN && inst.sub_state == 3) {
             // Tourian Escape TIME countdown HUD
             char buf[32];
-            std::snprintf(buf, sizeof(buf), "ESCAPE TIME: %04d", inst.timer);
-            plat_draw_rect_screen(12, 24, 156, 16, rgba_col(0, 0, 0, 200));
+            std::snprintf(buf, sizeof(buf), "TIME %04d", inst.timer);
+            plat_draw_rect_screen(12, 24, 108, 16, rgba_col(0, 0, 0, 200));
             plat_draw_text_screen(18, 28, buf, rgba_col(255, 80, 80), 1);
+        } else if (inst.obj_type == OBJ_ZELDA_OLD_MAN && current_room_id_ == 2) {
+            float xs = inst.xscale;
+            float ys = inst.yscale;
+            if (spr_zelda_items_ >= 0) {
+                draw_spr(spr_zelda_items_, 0, 125.0f * xs, 35.0f * ys, xs, ys);
+                draw_spr(spr_zelda_items_, 0, 125.0f * xs, 275.0f * ys, xs, ys);
+            }
+            auto world_to_scr_x = [&](float wx) -> int {
+                float vx = wx - cam_x_;
+                if (display_mode_ == DISPLAY_LETTERBOX) {
+                    return 60 + int(std::floor(vx * 360.0f / float(VIRTUAL_W)));
+                }
+                return int(std::floor(vx * float(PSP_W) / float(VIRTUAL_W)));
+            };
+            auto world_to_scr_y = [&](float wy) -> int {
+                float vy = wy - cam_y_;
+                return int(std::floor(vy * float(PSP_H) / float(VIRTUAL_H)));
+            };
+            // Draw orb count (6 main orbs) & secret key count (6 secrets) in both Zelda HUD headers
+            int orb_cnt = 0;
+            uint16_t main_orbs = uint16_t(boss_orbs_ & (ORB_TYSON | ORB_BIRDO | ORB_DRACULA | ORB_KRAIDGIEF | ORB_MOTHER | ORB_BOWSER));
+            for (int b = 0; b < 16; ++b) { if (main_orbs & (1u << b)) ++orb_cnt; }
+            int key_cnt = 0;
+            for (int b = 0; b < 6; ++b) { if (profile_.secrets_mask & (1u << b)) ++key_cnt; }
+            char numbuf[8];
+            const float hdr_offsets[2] = {0.0f, 240.0f};
+            for (int hi = 0; hi < 2; ++hi) {
+                float hy = (40.0f + hdr_offsets[hi]) * ys;
+                if (hy >= cam_y_ && hy <= cam_y_ + float(VIRTUAL_H)) {
+                    std::snprintf(numbuf, sizeof(numbuf), "%d", key_cnt);
+                    plat_draw_text_screen(world_to_scr_x(104.0f * xs), world_to_scr_y(hy),
+                                          numbuf, rgba_col(255, 255, 255), 1);
+                    std::snprintf(numbuf, sizeof(numbuf), "%d", orb_cnt);
+                    plat_draw_text_screen(world_to_scr_x(104.0f * xs), world_to_scr_y((48.0f + hdr_offsets[hi]) * ys),
+                                          numbuf, rgba_col(255, 255, 255), 1);
+                }
+            }
+            // Draw ZeldaOldMan typewriter dialogue when in view
+            if (inst.x >= cam_x_ && inst.x <= cam_x_ + float(VIRTUAL_W) &&
+                inst.y >= cam_y_ && inst.y <= cam_y_ + float(VIRTUAL_H) &&
+                inst.sub_state > 0) {
+                const char* full_txt = boss_rush_mode_
+                    ? "   IT'S A SECRET\n   TO EVERYBODY."
+                    : "IT'S DANGEROUS TO GO\n  ALONE! TAKE THIS.";
+                std::string shown(full_txt, size_t(std::min(inst.sub_state, int(std::strlen(full_txt)))));
+                size_t nl = shown.find('\n');
+                int tx = world_to_scr_x(inst.x - 79.0f * xs);
+                int ty = world_to_scr_y(inst.y - 41.0f * ys);
+                if (nl == std::string::npos) {
+                    plat_draw_text_screen(tx, ty, shown.c_str(), rgba_col(255, 255, 255), 1);
+                } else {
+                    std::string l1 = shown.substr(0, nl);
+                    std::string l2 = shown.substr(nl + 1);
+                    plat_draw_text_screen(tx, ty, l1.c_str(), rgba_col(255, 255, 255), 1);
+                    plat_draw_text_screen(tx, ty + 10, l2.c_str(), rgba_col(255, 255, 255), 1);
+                }
+            }
         }
     }
 }

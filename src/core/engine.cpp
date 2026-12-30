@@ -134,6 +134,12 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     spr_guy_mouth_ = assets_.find_sprite("sprGuyMouth");
     spr_grenade_ = assets_.find_sprite("sprGrenade");
     spr_tourian_debris_ = assets_.find_sprite("sprTourianDebris");
+    spr_zelda_items_ = assets_.find_sprite("sprZeldaItems");
+    spr_turret_bullet_ = assets_.find_sprite("sprMetroidTurretBullet");
+    spr_skree_freeze_ = assets_.find_sprite("sprSkreeFreeze");
+    spr_skree_die_ = assets_.find_sprite("sprSkreeDie");
+    spr_crawler_frozen_ = assets_.find_sprite("sprCrawlerFrozen");
+    spr_spaghettios_ = assets_.find_sprite("sprSpaghettios");
     if (spr_snifit_bullet_ < 0) spr_snifit_bullet_ = spr_cherry_;
 
     if (spr_mask_ < 0 || spr_idle_ < 0 || spr_run_ < 0 || spr_jump_ < 0 || spr_fall_ < 0) {
@@ -251,6 +257,8 @@ bool GameEngine::load_room_by_id(int room_id) {
         extra_sprs.push_back(spr_dumb_bugz_);
         extra_sprs.push_back(spr_quick_laser_);
         extra_sprs.push_back(spr_block_);
+    } else if (room_id == 2) {
+        extra_sprs.push_back(spr_zelda_items_);
     } else if (room_id == 3) {
         extra_sprs.push_back(spr_block_);
     } else if (room_id == 4) {
@@ -258,6 +266,11 @@ bool GameEngine::load_room_by_id(int room_id) {
     } else if (room_id == 5) {
         extra_sprs.push_back(spr_first_room_barrier_);
         extra_sprs.push_back(spr_tourian_debris_);
+        extra_sprs.push_back(spr_turret_bullet_);
+        extra_sprs.push_back(spr_skree_freeze_);
+        extra_sprs.push_back(spr_skree_die_);
+        extra_sprs.push_back(spr_crawler_frozen_);
+        extra_sprs.push_back(spr_spaghettios_);
     } else if (room_id == 6) {
         extra_sprs.push_back(spr_turret_);
     } else if (room_id == 9) {
@@ -956,6 +969,74 @@ void GameEngine::reset_room_instances() {
         }
         if (inst.obj_type == OBJ_ORB_BIRDO && (boss_orbs_ & ORB_BIRDO)) {
             inst.exists = false;
+        }
+        if (inst.obj_type == OBJ_ZELDA_OLD_MAN) {
+            inst.xscale = 800.0f / 256.0f;
+            inst.yscale = 608.0f / 240.0f;
+            inst.image_speed = 0.0f;
+            inst.image_index = boss_rush_mode_ ? 1.0f : 0.0f;
+            inst.flags |= FLAG_KILLER;
+            inst.timer = 0;
+            inst.sub_state = 0;
+        }
+        if (inst.obj_type == OBJ_ZELDA_SWORD) {
+            inst.xscale = 800.0f / 256.0f;
+            inst.yscale = 608.0f / 240.0f;
+            inst.image_speed = boss_rush_mode_ ? 0.25f : 0.0f;
+            inst.image_index = 0.0f;
+            inst.flags &= ~FLAG_SOLID;
+        }
+        if (inst.obj_type == OBJ_ZELDA_FIRE) {
+            inst.xscale = 800.0f / 256.0f;
+            inst.yscale = 608.0f / 240.0f;
+            inst.flags |= FLAG_KILLER;
+            inst.timer = 8;
+        }
+        if (inst.obj_type == OBJ_ZELDA_HEARTS) {
+            inst.xscale = 800.0f / 256.0f;
+            inst.yscale = 608.0f / 240.0f;
+            inst.x = 176.0f * inst.xscale;
+            inst.image_speed = 0.0f;
+            inst.image_index = 0.0f;
+        }
+        if (inst.obj_type == OBJ_TOURIAN_TURRET) {
+            inst.timer = 130;
+            inst.active = false;
+            inst.image_speed = 0.0f;
+            inst.image_index = 0.0f;
+            inst.angle = 0.0f;
+        }
+        if (inst.obj_type == OBJ_SPAGHETTIOS_DISPENSER) {
+            inst.flags &= ~FLAG_VISIBLE;
+            inst.timer = 110;
+            inst.active = false;
+        }
+        if (inst.obj_type == OBJ_SKWEE) {
+            inst.flags |= FLAG_KILLER;
+            inst.active = false;
+            inst.sub_state = 0;
+            inst.image_speed = 0.0f;
+            inst.image_index = 0.0f;
+            inst.timer = 0;
+        }
+        if (inst.obj_type == OBJ_SKWEE_TRIGGER) {
+            inst.xscale = 149.0f / 32.0f;
+            inst.yscale = 479.0f / 32.0f;
+            inst.flags &= ~FLAG_VISIBLE;
+            inst.active = true;
+        }
+        if (inst.obj_type == OBJ_CRAWLER) {
+            inst.flags |= FLAG_KILLER;
+            inst.image_speed = 0.3333f;
+            inst.angle = 270.0f;
+            inst.hspeed = 0.0f;
+            inst.vspeed = 1.0f;
+            inst.sub_state = 0;
+        }
+        if (inst.obj_type == OBJ_MOTHER_BRAIN_PLATFORM) {
+            inst.flags |= FLAG_SOLID | FLAG_BLOCK | FLAG_VISIBLE;
+            inst.vspeed = 0.0f;
+            inst.sub_state = 0;
         }
         if (current_room_id_ == 11 && (boss_orbs_ & ORB_KRAIDGIEF)) {
             if (inst.obj_type == OBJ_BLOCK_TRAP_DESTRUCTIBLE ||
@@ -1687,6 +1768,15 @@ void GameEngine::queue_spawn_object(uint16_t obj_type, float x, float y) {
             inst.flags = FLAG_VISIBLE;
             inst.timer = 90;
             break;
+        case OBJ_SPAGHETTIO: {
+            inst.sprite_id = int16_t(spr_spaghettios_);
+            inst.flags = FLAG_VISIBLE | FLAG_KILLER;
+            inst.image_speed = 0.25f;
+            float ang = std::atan2(player_.y - y, player_.x - x);
+            inst.hspeed = std::cos(ang) * 1.25f;
+            inst.vspeed = std::sin(ang) * 1.25f;
+            break;
+        }
         case OBJ_FIRE_SOMETIMES_UPSIDE:
             inst.sprite_id = int16_t(spr_fire_marker_);
             inst.flags = FLAG_VISIBLE | FLAG_KILLER | FLAG_NONSTICK;
@@ -2816,12 +2906,43 @@ void GameEngine::step_bullets() {
                     destroy_instance(inst);
                     break;
                 }
-            } else if ((inst.obj_type == OBJ_DUMB_BUGZ || inst.obj_type == OBJ_BIRD) && inst.sprite_id >= 0) {
+            } else if ((inst.obj_type == OBJ_DUMB_BUGZ || inst.obj_type == OBJ_BIRD ||
+                        inst.obj_type == OBJ_SPAGHETTIO) && inst.sprite_id >= 0) {
                 CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
                 if (bodies_collide(assets_, bb, sb)) {
                     b.active = false;
                     plat_play_sfx("splatter");
                     destroy_instance(inst);
+                    break;
+                }
+            } else if (inst.obj_type == OBJ_SKWEE && inst.sub_state < 3 && inst.sprite_id >= 0) {
+                CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
+                if (bodies_collide(assets_, bb, sb)) {
+                    b.active = false;
+                    plat_play_sfx("Sound Effect (4)");
+                    inst.sub_state = 4; // frozen solid walkable block
+                    if (spr_skree_freeze_ >= 0) inst.sprite_id = int16_t(spr_skree_freeze_);
+                    inst.image_speed = 0.0f;
+                    inst.image_index = 0.0f;
+                    inst.hspeed = 0.0f;
+                    inst.vspeed = 0.0f;
+                    inst.flags &= ~FLAG_KILLER;
+                    inst.flags |= FLAG_SOLID | FLAG_BLOCK;
+                    break;
+                }
+            } else if (inst.obj_type == OBJ_CRAWLER && inst.sub_state == 0 && inst.sprite_id >= 0) {
+                CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
+                if (bodies_collide(assets_, bb, sb)) {
+                    b.active = false;
+                    plat_play_sfx("Sound Effect (4)");
+                    inst.sub_state = 1; // frozen solid walkable block
+                    if (spr_crawler_frozen_ >= 0) inst.sprite_id = int16_t(spr_crawler_frozen_);
+                    inst.image_speed = 0.0f;
+                    inst.image_index = 0.0f;
+                    inst.hspeed = 0.0f;
+                    inst.vspeed = 0.0f;
+                    inst.flags &= ~FLAG_KILLER;
+                    inst.flags |= FLAG_SOLID | FLAG_BLOCK;
                     break;
                 }
             } else if (((inst.flags & FLAG_SOLID) || inst.obj_type == OBJ_BLOCK_NISE) && inst.sprite_id >= 0) {
@@ -3692,6 +3813,203 @@ void GameEngine::step_instances() {
             if (inst.image_index <= 0.0f) destroy_instance(inst);
         }
 
+        // rZelda: ZeldaOldMan (dialogue typewriter + SFX), ZeldaSword, ZeldaFire, ZeldaHearts
+        if (inst.obj_type == OBJ_ZELDA_OLD_MAN) {
+            bool in_view = (inst.x >= cam_x_ && inst.x <= cam_x_ + float(VIRTUAL_W) &&
+                            inst.y >= cam_y_ && inst.y <= cam_y_ + float(VIRTUAL_H));
+            if (!in_view) {
+                inst.timer = 0;
+                inst.sub_state = 0;
+            } else {
+                const char* full_txt = boss_rush_mode_
+                    ? "   IT'S A SECRET\n   TO EVERYBODY."
+                    : "IT'S DANGEROUS TO GO\n  ALONE! TAKE THIS.";
+                int total_len = int(std::strlen(full_txt));
+                if (inst.sub_state < total_len) {
+                    if (++inst.timer >= 4) {
+                        inst.timer = 0;
+                        ++inst.sub_state;
+                        while (inst.sub_state + 1 < total_len &&
+                               full_txt[inst.sub_state - 1] == ' ' &&
+                               full_txt[inst.sub_state] == ' ') {
+                            ++inst.sub_state;
+                        }
+                        plat_play_sfx("zeldatext");
+                    }
+                }
+            }
+        }
+        if (inst.obj_type == OBJ_ZELDA_SWORD && player_.alive && inst.sprite_id >= 0) {
+            CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
+            CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
+            if (bodies_collide(assets_, pb, sb)) {
+                if (boss_rush_mode_) {
+                    inst.x = -400.0f;
+                } else {
+                    kill_player();
+                }
+            }
+        }
+        if (inst.obj_type == OBJ_ZELDA_FIRE) {
+            if (--inst.timer <= 0) {
+                inst.timer = 8;
+                inst.xscale = -inst.xscale;
+            }
+        }
+        if (inst.obj_type == OBJ_ZELDA_HEARTS) {
+            inst.y = cam_y_ + 48.0f * inst.yscale;
+            inst.image_index = player_.alive ? 0.0f : 1.0f;
+        }
+
+        // rMetroid: TourianTurret (fires at timer=80, snaps to 45 deg toward Kid at timer=140)
+        if (inst.obj_type == OBJ_TOURIAN_TURRET) {
+            bool in_view = (inst.x >= cam_x_ - 16.0f && inst.x <= cam_x_ + float(VIRTUAL_W) + 16.0f &&
+                            inst.y >= cam_y_ - 16.0f && inst.y <= cam_y_ + float(VIRTUAL_H) + 16.0f);
+            if (in_view && player_.alive) {
+                ++inst.timer;
+                if (inst.timer == 80) {
+                    float rad = inst.angle * 3.14159265f / 180.0f;
+                    float bx = inst.x + std::cos(rad) * 28.0f;
+                    float by = inst.y - std::sin(rad) * 28.0f;
+                    int bsid = (spr_turret_bullet_ >= 0) ? spr_turret_bullet_ : spr_cherry_;
+                    spawn_boss_eb_ex(bx, by, std::cos(rad) * 6.25f, -std::sin(rad) * 6.25f, bsid);
+                } else if (inst.timer >= 140) {
+                    float deg = std::atan2(-(player_.y - inst.y), player_.x - inst.x) * 180.0f / 3.14159265f;
+                    int snapped = int(std::floor((deg + 22.5f) / 45.0f)) * 45;
+                    snapped = ((snapped % 360) + 360) % 360;
+                    inst.angle = float(snapped);
+                    inst.image_index = ((snapped % 90) != 0) ? 1.0f : 0.0f;
+                    inst.timer = 0;
+                }
+            }
+        }
+
+        // rMetroid: SpaghettiosDispenser & Spaghettio
+        if (inst.obj_type == OBJ_SPAGHETTIOS_DISPENSER) {
+            bool in_view = (inst.x >= cam_x_ - 16.0f && inst.x <= cam_x_ + float(VIRTUAL_W) + 16.0f &&
+                            inst.y >= cam_y_ - 16.0f && inst.y <= cam_y_ + float(VIRTUAL_H) + 16.0f);
+            if (in_view && player_.alive) {
+                if (++inst.timer >= 220) {
+                    inst.timer = 0;
+                    queue_spawn_object(OBJ_SPAGHETTIO, inst.x, inst.y);
+                }
+            }
+        }
+        if (inst.obj_type == OBJ_SPAGHETTIO) {
+            if (inst.x < cam_x_ - 32.0f || inst.x > cam_x_ + float(VIRTUAL_W) + 32.0f ||
+                inst.y < cam_y_ - 32.0f || inst.y > cam_y_ + float(VIRTUAL_H) + 32.0f) {
+                destroy_instance(inst);
+            }
+        }
+
+        // rMetroid: SkweeTrigger & Skwee (dive + land + freeze-on-shoot)
+        if (inst.obj_type == OBJ_SKWEE_TRIGGER && inst.active && player_.alive) {
+            int tsid = (inst.mask_id >= 0) ? inst.mask_id : inst.sprite_id;
+            bool hit = false;
+            if (tsid >= 0) {
+                CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
+                CollBody tb = {inst.x, inst.y, inst.xscale, inst.yscale, tsid, 0};
+                hit = bodies_collide(assets_, pb, tb);
+            } else {
+                float tw = 32.0f * std::fabs(inst.xscale);
+                float th = 32.0f * std::fabs(inst.yscale);
+                hit = (player_.x >= inst.x && player_.x <= inst.x + tw &&
+                       player_.y >= inst.y && player_.y <= inst.y + th);
+            }
+            if (hit) {
+                float tw = 32.0f * std::fabs(inst.xscale);
+                float th = 32.0f * std::fabs(inst.yscale);
+                for (size_t j = 0; j < instances_.size(); ++j) {
+                    RuntimeInstance& sk = instances_[j];
+                    if (!sk.exists || sk.obj_type != OBJ_SKWEE || sk.sub_state != 0) continue;
+                    if (sk.x >= inst.x - 16.0f && sk.x <= inst.x + tw + 16.0f &&
+                        sk.y >= inst.y - 16.0f && sk.y <= inst.y + th + 16.0f) {
+                        sk.active = true;
+                        sk.sub_state = 1;
+                        sk.image_speed = 0.3333f;
+                    }
+                }
+                destroy_instance(inst);
+            }
+        }
+        if (inst.obj_type == OBJ_SKWEE) {
+            if (inst.sub_state == 1) {
+                float dir_deg = (player_.x < inst.x) ? 247.5f : 292.5f;
+                float rad = dir_deg * 3.14159265f / 180.0f;
+                inst.hspeed = std::cos(rad) * 5.0f;
+                inst.vspeed = -std::sin(rad) * 5.0f;
+                int s_id = (inst.mask_id >= 0) ? inst.mask_id : inst.sprite_id;
+                if (s_id >= 0) {
+                    CollBody skb = {inst.x, inst.y, inst.xscale, inst.yscale, s_id, 0};
+                    for (size_t j = 0; j < instances_.size(); ++j) {
+                        const RuntimeInstance& b = instances_[j];
+                        if (!b.exists || !(b.flags & FLAG_SOLID) || b.sprite_id < 0 || j == i) continue;
+                        CollBody bb = {b.x, b.y, b.xscale, b.yscale, (b.mask_id >= 0) ? b.mask_id : b.sprite_id, 0};
+                        if (bodies_collide(assets_, skb, bb)) {
+                            inst.hspeed = 0.0f;
+                            inst.vspeed = 0.0f;
+                            inst.sub_state = 2;
+                            inst.timer = 30;
+                            break;
+                        }
+                    }
+                }
+            } else if (inst.sub_state == 2) {
+                if (--inst.timer <= 0) {
+                    inst.sub_state = 3;
+                    if (spr_skree_die_ >= 0) {
+                        inst.sprite_id = int16_t(spr_skree_die_);
+                        inst.image_index = 0.0f;
+                        inst.image_speed = 0.3333f;
+                    } else {
+                        destroy_instance(inst);
+                    }
+                }
+            } else if (inst.sub_state == 3) {
+                const SpriteAsset* sa = assets_.get_sprite(inst.sprite_id);
+                int fcnt = sa ? int(sa->info.frame_count) : 4;
+                if (inst.image_index >= float(fcnt) - 0.35f) {
+                    destroy_instance(inst);
+                }
+            }
+        }
+
+        // rMetroid: Crawler (wall-hugging + freeze-on-shoot)
+        if (inst.obj_type == OBJ_CRAWLER && inst.sub_state == 0 && inst.sprite_id >= 0) {
+            int c_id = (inst.mask_id >= 0) ? inst.mask_id : inst.sprite_id;
+            auto crawler_free = [&](float cx, float cy) -> bool {
+                CollBody cb = {cx, cy, inst.xscale, inst.yscale, c_id, 0};
+                for (size_t j = 0; j < instances_.size(); ++j) {
+                    const RuntimeInstance& b = instances_[j];
+                    if (!b.exists || !(b.flags & FLAG_SOLID) || b.sprite_id < 0 || j == i) continue;
+                    CollBody bb = {b.x, b.y, b.xscale, b.yscale, (b.mask_id >= 0) ? b.mask_id : b.sprite_id, 0};
+                    if (bodies_collide(assets_, cb, bb)) return false;
+                }
+                return true;
+            };
+            float d_rad = inst.angle * 3.14159265f / 180.0f;
+            float p_rad = (inst.angle + 90.0f) * 3.14159265f / 180.0f;
+            float xn = inst.x + std::cos(d_rad) * 9.0f + std::cos(p_rad) * 9.0f;
+            float yn = inst.y - std::sin(d_rad) * 9.0f - std::sin(p_rad) * 9.0f;
+            if (crawler_free(xn, yn)) {
+                inst.angle = std::fmod(inst.angle + 90.0f, 360.0f);
+                inst.x = xn;
+                inst.y = yn;
+            } else if (!crawler_free(inst.x + inst.hspeed, inst.y + inst.vspeed)) {
+                inst.angle = std::fmod(inst.angle + 270.0f, 360.0f);
+            }
+            float nr = inst.angle * 3.14159265f / 180.0f;
+            inst.hspeed = std::cos(nr);
+            inst.vspeed = -std::sin(nr);
+        }
+
+        // rMetroid: MotherBrainPlatform sinks down out of escape shaft once Mother Brain dies
+        if (inst.obj_type == OBJ_MOTHER_BRAIN_PLATFORM && inst.sub_state == 1) {
+            if (inst.y > float(room_asset_.header.height) + 64.0f) {
+                destroy_instance(inst);
+            }
+        }
+
         // FallingFort drops when Kid stands on it, flashes and destroys on solid hit
         if (inst.obj_type == OBJ_FALLING_FORT) {
             int psid = (inst.mask_id >= 0) ? inst.mask_id : inst.sprite_id;
@@ -4396,8 +4714,22 @@ void GameEngine::step_instances() {
             CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
             CollBody ob = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, 0};
             if (bodies_collide(assets_, pb, ob)) {
-                if (inst.obj_type == OBJ_ORB_MOTHER) boss_orbs_ |= ORB_MOTHER;
-                else boss_orbs_ |= ORB_BIRDO;
+                if (inst.obj_type == OBJ_ORB_MOTHER) {
+                    boss_orbs_ |= ORB_MOTHER;
+                    plat_play_sfx("motherorb (2)");
+                    if (!boss_rush_mode_) {
+                        save_game(player_.x, player_.y);
+                    }
+                    // Stop Tourian Escape countdown once orb is collected
+                    for (size_t mi = 0; mi < instances_.size(); ++mi) {
+                        if (instances_[mi].exists && instances_[mi].obj_type == OBJ_MOTHER_BRAIN &&
+                            instances_[mi].sub_state == 3) {
+                            instances_[mi].exists = false;
+                        }
+                    }
+                } else {
+                    boss_orbs_ |= ORB_BIRDO;
+                }
                 destroy_instance(inst);
             }
         }

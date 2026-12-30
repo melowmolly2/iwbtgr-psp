@@ -609,6 +609,116 @@ static int run_headless_test(const std::string& assets_root) {
     engine.select_save_slot(0);
     std::printf("PASS: 3-slot save & delete verified\n");
 
+    // Batch 1 verification: rZelda (OldMan, Sword, Fire, Hearts) + rMetroid enemies + Full Tourian Escape
+    {
+        engine.change_room(2, true, 400.0f, true, 480.0f, 0.0f, 0.0f, false);
+        int z_old = count_obj(OBJ_ZELDA_OLD_MAN);
+        int z_swd = count_obj(OBJ_ZELDA_SWORD);
+        int z_fir = count_obj(OBJ_ZELDA_FIRE);
+        int z_hrt = count_obj(OBJ_ZELDA_HEARTS);
+        if (z_old < 1 || z_swd < 1 || z_fir < 2 || z_hrt < 1) {
+            std::fprintf(stderr, "FAIL: rZelda Batch 1 objects missing (old=%d swd=%d fir=%d hrt=%d)\n",
+                         z_old, z_swd, z_fir, z_hrt);
+            return 1;
+        }
+        float fire_xs0 = 0.0f;
+        for (const auto& inst : engine.instances()) {
+            if (inst.exists && inst.obj_type == OBJ_ZELDA_FIRE) { fire_xs0 = inst.xscale; break; }
+        }
+        for (int f = 0; f < 12; ++f) engine.step(0);
+        int old_chars = 0;
+        float fire_xs1 = 0.0f;
+        float swd_x = 0.0f, swd_y = 0.0f;
+        for (const auto& inst : engine.instances()) {
+            if (inst.exists && inst.obj_type == OBJ_ZELDA_OLD_MAN) old_chars = inst.sub_state;
+            if (inst.exists && inst.obj_type == OBJ_ZELDA_FIRE && fire_xs1 == 0.0f) fire_xs1 = inst.xscale;
+            if (inst.exists && inst.obj_type == OBJ_ZELDA_SWORD) { swd_x = inst.x; swd_y = inst.y; }
+        }
+        if (old_chars <= 0 || fire_xs0 * fire_xs1 >= 0.0f) {
+            std::fprintf(stderr, "FAIL: rZelda typewriter/fire check failed (chars=%d xs=%.2f->%.2f)\n",
+                         old_chars, fire_xs0, fire_xs1);
+            return 1;
+        }
+        engine.set_player_pos_for_test(swd_x, swd_y);
+        engine.step(0);
+        if (engine.player().alive) {
+            std::fprintf(stderr, "FAIL: ZeldaSword did not kill Kid in Story Mode\n");
+            return 1;
+        }
+        std::printf("PASS: Batch 1 rZelda verified (OldMan chars=%d, Fire flip, Sword trap)\n", old_chars);
+
+        // rMetroid enemies + Skwee/Crawler bullet freeze + Full Tourian Escape
+        engine.change_room(5, true, 632.0f, true, 1520.0f, 0.0f, 0.0f, false);
+        int n_turret = count_obj(OBJ_TOURIAN_TURRET);
+        int n_disp = count_obj(OBJ_SPAGHETTIOS_DISPENSER);
+        int n_skwee = count_obj(OBJ_SKWEE);
+        int n_crawler = count_obj(OBJ_CRAWLER);
+        int n_mbplat = count_obj(OBJ_MOTHER_BRAIN_PLATFORM);
+        if (n_turret != 10 || n_disp != 14 || n_skwee != 4 || n_crawler != 2 || n_mbplat != 1) {
+            std::fprintf(stderr, "FAIL: rMetroid Batch 1 counts wrong (turret=%d disp=%d skwee=%d crawler=%d plat=%d)\n",
+                         n_turret, n_disp, n_skwee, n_crawler, n_mbplat);
+            return 1;
+        }
+        // Test bullet-freezing Skwee into a solid walkable block
+        uint32_t sk_hex = 0;
+        float sk_x = 0.0f, sk_y = 0.0f;
+        for (const auto& inst : engine.instances()) {
+            if (inst.exists && inst.obj_type == OBJ_SKWEE) {
+                sk_hex = inst.hex_id; sk_x = inst.x; sk_y = inst.y; break;
+            }
+        }
+        engine.set_player_pos_for_test(sk_x - 28.0f, sk_y + 14.0f);
+        engine.step(BTN_RIGHT | BTN_SHOOT);
+        for (int f = 0; f < 10; ++f) engine.step(0);
+        const RuntimeInstance* sk_after = engine.find_instance_by_hex(sk_hex);
+        if (!sk_after || sk_after->sub_state != 4 || !(sk_after->flags & FLAG_SOLID) || (sk_after->flags & FLAG_KILLER)) {
+            std::fprintf(stderr, "FAIL: Skwee did not freeze into solid block on bullet hit (s=%d flags=0x%x)\n",
+                         sk_after ? sk_after->sub_state : -1, sk_after ? int(sk_after->flags) : 0);
+            return 1;
+        }
+        // Test bullet-freezing Crawler into a solid walkable block
+        uint32_t cr_hex = 0;
+        float cr_x = 0.0f, cr_y = 0.0f;
+        for (const auto& inst : engine.instances()) {
+            if (inst.exists && inst.obj_type == OBJ_CRAWLER) {
+                cr_hex = inst.hex_id; cr_x = inst.x; cr_y = inst.y; break;
+            }
+        }
+        engine.set_player_pos_for_test(cr_x - 28.0f, cr_y);
+        engine.step(BTN_RIGHT | BTN_SHOOT);
+        for (int f = 0; f < 10; ++f) engine.step(0);
+        const RuntimeInstance* cr_after = engine.find_instance_by_hex(cr_hex);
+        if (!cr_after || cr_after->sub_state != 1 || !(cr_after->flags & FLAG_SOLID) || (cr_after->flags & FLAG_KILLER)) {
+            std::fprintf(stderr, "FAIL: Crawler did not freeze into solid block on bullet hit (s=%d flags=0x%x)\n",
+                         cr_after ? cr_after->sub_state : -1, cr_after ? int(cr_after->flags) : 0);
+            return 1;
+        }
+        // Test Full Tourian Escape transition on Mother Brain death in Story Mode
+        engine.change_room(5, true, 632.0f, true, 1520.0f, 0.0f, 0.0f, false);
+        uint32_t mb_hex = 0, plat_hex = 0;
+        for (const auto& inst : engine.instances()) {
+            if (inst.exists && inst.obj_type == OBJ_MOTHER_BRAIN) mb_hex = inst.hex_id;
+            if (inst.exists && inst.obj_type == OBJ_MOTHER_BRAIN_PLATFORM) plat_hex = inst.hex_id;
+        }
+        RuntimeInstance* mb_mut = engine.find_instance_by_hex_mut(mb_hex);
+        if (mb_mut) { mb_mut->sub_state = 2; mb_mut->timer = 29; mb_mut->hp = 0; }
+        engine.step(0);
+        engine.step(0);
+        const RuntimeInstance* mb_esc = engine.find_instance_by_hex(mb_hex);
+        const RuntimeInstance* plat_esc = engine.find_instance_by_hex(plat_hex);
+        if (!mb_esc || mb_esc->sub_state != 3 || mb_esc->timer < 2990 ||
+            count_obj(OBJ_TOURIAN_TURRET) != 0 || count_obj(OBJ_SPAGHETTIOS_DISPENSER) != 0 ||
+            !plat_esc || plat_esc->vspeed <= 0.0f) {
+            std::fprintf(stderr, "FAIL: Full Tourian Escape transition failed (mb_s=%d tm=%d tur=%d disp=%d plat_vy=%.2f)\n",
+                         mb_esc ? mb_esc->sub_state : -1, mb_esc ? mb_esc->timer : -1,
+                         count_obj(OBJ_TOURIAN_TURRET), count_obj(OBJ_SPAGHETTIOS_DISPENSER),
+                         plat_esc ? plat_esc->vspeed : 0.0f);
+            return 1;
+        }
+        std::printf("PASS: Batch 1 rMetroid verified (Skwee/Crawler freeze + Tourian Escape timer=%d, plat_vy=%.2f)\n",
+                    mb_esc->timer, plat_esc->vspeed);
+    }
+
     float peak_mb = float(engine.assets().peak_tex_ram_bytes()) / (1024.0f * 1024.0f);
     std::printf("PASS: Peak streamed texture RAM across all 22 rooms = %.2f MB (PSP-1000 friendly: %s)\n",
                 peak_mb, (peak_mb < 16.0f) ? "YES" : "NO");

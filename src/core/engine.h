@@ -441,6 +441,14 @@ private:
     int spr_grenade_ = -1;
     int spr_tourian_debris_ = -1;
 
+    // Batch 1 gameplay parity cached sprites (rZelda + rMetroid)
+    int spr_zelda_items_ = -1;
+    int spr_turret_bullet_ = -1;
+    int spr_skree_freeze_ = -1;
+    int spr_skree_die_ = -1;
+    int spr_crawler_frozen_ = -1;
+    int spr_spaghettios_ = -1;
+
     GameState state_ = STATE_TITLE;
     DisplayMode display_mode_ = DISPLAY_LETTERBOX;
     int diff_ = 0; // 0=Medium, 1=Hard, 2=Very Hard, 3=Impossible

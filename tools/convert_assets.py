@@ -193,6 +193,17 @@ OBJ_TYPE_MAP = {
     "secret4trophy": 200,
     "secret5trophy": 200,
     "secret6trophy": 200,
+    "ZeldaOldMan": 201,
+    "ZeldaSword": 202,
+    "ZeldaFire": 203,
+    "ZeldaHearts": 204,
+    "TourianTurret": 205,
+    "SpaghettiosDispenser": 206,
+    "Spaghettio": 207,
+    "Skwee": 208,
+    "SkweeTrigger": 209,
+    "Crawler": 210,
+    "MotherBrainPlatform": 211,
 }
 
 # Must match src/core/types.h
@@ -421,6 +432,11 @@ EXPLICIT_SPRITES = [
     "sprGuyMouth",
     "sprGrenade",
     "sprTourianDebris",
+    "sprZeldaItems",
+    "sprMetroidTurretBullet",
+    "sprSkreeFreeze",
+    "sprSkreeDie",
+    "sprCrawlerFrozen",
 ]
 
 CORE_OBJECTS = [

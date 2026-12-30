@@ -782,12 +782,44 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
         return out_btn;
     }
 
-    // 6. Mother Brain (rMetroid, room 5, bridge x=608..672, y=1536)
+    // 6. Mother Brain (rMetroid, room 5, entry ledge x=608..672 -> inner block x=544..576, y=1536)
     if (rid == 5) {
         const RuntimeInstance* b = find_boss(OBJ_MOTHER_BRAIN);
         if (!b) { prev_jump_ = false; return 0u; }
-        out_btn = step_combat(engine, 616.0f, 658.0f, 1536.0f, 636.0f, -1,
-                              true, false, false, 1527.0f, true,
+        bool first_barrier_up = false;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            if (insts[i].exists && insts[i].obj_type == OBJ_SHOOTY_BARRIER &&
+                insts[i].x > 400.0f && insts[i].x < 800.0f &&
+                insts[i].y >= 1216.0f && insts[i].y < 1824.0f) {
+                first_barrier_up = true;
+                break;
+            }
+        }
+        // Once first ShootyBarrier (x=544) shatters, hop left onto block (544..576, y=1536)
+        // which sits cleanly in the dead-zone between TourianTurret (528,1424) and (592,1424)
+        if (!first_barrier_up && b->timer >= 420 && p.x > 574.0f) {
+            uint32_t hop = BTN_LEFT;
+            if (p.x < 614.0f && p.y > 1518.0f && !prev_jump_) hop |= BTN_JUMP;
+            else if (p.x < 612.0f && p.vspeed < 0.0f && p.y > 1485.0f) hop |= BTN_JUMP;
+            if (shoot_cd_ <= 0) { hop |= BTN_SHOOT; shoot_cd_ = 2; }
+            prev_jump_ = (hop & BTN_JUMP) != 0;
+            return hop;
+        }
+        int face = -1;
+        float sp_rng = (p.x <= 584.0f) ? 45.0f : 95.0f;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            const RuntimeInstance& sp = insts[i];
+            if (sp.exists && sp.obj_type == OBJ_SPAGHETTIO &&
+                sp.x > p.x && sp.x < p.x + sp_rng && std::fabs(sp.y - p.y) < 26.0f) {
+                face = 1;
+                break;
+            }
+        }
+        float min_x = (p.x <= 584.0f) ? 548.0f : 618.0f;
+        float max_x = (p.x <= 584.0f) ? 572.0f : 666.0f;
+        float pref_x = (p.x <= 584.0f) ? 560.0f : 640.0f;
+        out_btn = step_combat(engine, min_x, max_x, 1536.0f, pref_x, face,
+                              true, false, false, 1527.0f, false,
                               0, 0, 0, 0, 0, 0);
         prev_jump_ = (out_btn & BTN_JUMP) != 0;
         return out_btn;
