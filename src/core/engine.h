@@ -449,6 +449,15 @@ private:
     int spr_crawler_frozen_ = -1;
     int spr_spaghettios_ = -1;
 
+    // Batch 2 gameplay parity cached sprites
+    int spr_medusa_ = -1;
+    int spr_medusa_up_ = -1;
+    int spr_ghoul_ = -1;
+    int spr_metroid_ = -1;
+    int spr_kamek_ps_ = -1;
+    int spr_save_evil_wake_ = -1;
+    int spr_save_very_hard_ = -1;
+
     GameState state_ = STATE_TITLE;
     DisplayMode display_mode_ = DISPLAY_LETTERBOX;
     int diff_ = 0; // 0=Medium, 1=Hard, 2=Very Hard, 3=Impossible

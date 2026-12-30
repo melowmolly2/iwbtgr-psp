@@ -140,6 +140,13 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     spr_skree_die_ = assets_.find_sprite("sprSkreeDie");
     spr_crawler_frozen_ = assets_.find_sprite("sprCrawlerFrozen");
     spr_spaghettios_ = assets_.find_sprite("sprSpaghettios");
+    spr_medusa_ = assets_.find_sprite("sprMedusa");
+    spr_medusa_up_ = assets_.find_sprite("sprMedusaUp");
+    spr_ghoul_ = assets_.find_sprite("sprGhoul");
+    spr_metroid_ = assets_.find_sprite("sprMetroid");
+    spr_kamek_ps_ = assets_.find_sprite("sprKamekPlaystation");
+    spr_save_evil_wake_ = assets_.find_sprite("sprSaveEvilWake");
+    spr_save_very_hard_ = assets_.find_sprite("sprSaveVeryHard");
     if (spr_snifit_bullet_ < 0) spr_snifit_bullet_ = spr_cherry_;
 
     if (spr_mask_ < 0 || spr_idle_ < 0 || spr_run_ < 0 || spr_jump_ < 0 || spr_fall_ < 0) {
@@ -263,6 +270,7 @@ bool GameEngine::load_room_by_id(int room_id) {
         extra_sprs.push_back(spr_block_);
     } else if (room_id == 4) {
         extra_sprs.push_back(spr_bird_);
+        extra_sprs.push_back(spr_ghoul_);
     } else if (room_id == 5) {
         extra_sprs.push_back(spr_first_room_barrier_);
         extra_sprs.push_back(spr_tourian_debris_);
@@ -271,8 +279,12 @@ bool GameEngine::load_room_by_id(int room_id) {
         extra_sprs.push_back(spr_skree_die_);
         extra_sprs.push_back(spr_crawler_frozen_);
         extra_sprs.push_back(spr_spaghettios_);
+        extra_sprs.push_back(spr_metroid_);
     } else if (room_id == 6) {
         extra_sprs.push_back(spr_turret_);
+    } else if (room_id == 7) {
+        extra_sprs.push_back(spr_medusa_);
+        extra_sprs.push_back(spr_medusa_up_);
     } else if (room_id == 9) {
         extra_sprs.push_back(spr_dragon_fire_);
         extra_sprs.push_back(spr_dragon_devilism_);
@@ -320,9 +332,14 @@ bool GameEngine::load_room_by_id(int room_id) {
         extra_sprs.push_back(spr_fly_guy_);
     } else if (room_id == 14) {
         extra_sprs.push_back(spr_fire_marker_);
+    } else if (room_id == 15) {
+        extra_sprs.push_back(spr_kamek_ps_);
     } else if (room_id == 16) {
         extra_sprs.push_back(spr_error_);
         extra_sprs.push_back(spr_bowser_fire_);
+    } else if (room_id == 17) {
+        extra_sprs.push_back(spr_save_evil_wake_);
+        extra_sprs.push_back(spr_save_very_hard_);
     } else if (room_id == 18) {
         extra_sprs.push_back(spr_guy_stand_);
         extra_sprs.push_back(spr_guy_jump_);
@@ -1038,6 +1055,127 @@ void GameEngine::reset_room_instances() {
             inst.vspeed = 0.0f;
             inst.sub_state = 0;
         }
+        // Batch 2 object initialization
+        if (inst.obj_type == OBJ_MEDUSA_MAKER) {
+            inst.flags &= ~FLAG_VISIBLE;
+            inst.vspeed = 6.25f;
+            inst.alarm[0] = 100;
+            inst.param_i = (inst.hex_id == 0x001D5B6Eu) ? -1 : 1;
+        }
+        if (inst.obj_type == OBJ_MEDUSA_HEAD) {
+            inst.flags |= FLAG_KILLER;
+            inst.image_speed = 0.4f;
+            inst.hspeed = 3.75f;
+            inst.alarm[0] = 50;
+            inst.alarm[1] = 5;
+            inst.param_i = 1;
+            inst.sub_state = 0;
+        }
+        if (inst.obj_type == OBJ_MEDUSA_MODIFIER) {
+            inst.flags &= ~FLAG_VISIBLE;
+            inst.yscale = 19.0f;
+        }
+        if (inst.obj_type == OBJ_GHOUL_GENERATOR) {
+            inst.flags &= ~FLAG_VISIBLE;
+            inst.alarm[0] = 175;
+            inst.hspeed = ((next_rng() % 2u) == 0u) ? 0.625f : -0.625f;
+        }
+        if (inst.obj_type == OBJ_GHOUL) {
+            inst.flags &= ~FLAG_KILLER;
+            inst.image_speed = 0.0f;
+            inst.image_index = 0.0f;
+            inst.timer = 0;
+            inst.hp = 0;
+            inst.sub_state = 0;
+        }
+        if (inst.obj_type == OBJ_METROID_TRAP) {
+            inst.flags &= ~FLAG_VISIBLE;
+            inst.xscale = 156.0f / 32.0f;
+            inst.yscale = 187.0f / 32.0f;
+            inst.active = true;
+        }
+        if (inst.obj_type == OBJ_CHOZO_ORB) {
+            inst.flags |= FLAG_KILLER | FLAG_VISIBLE;
+        }
+        if (inst.obj_type == OBJ_PAINTING_TRAP) {
+            inst.sub_state = 0;
+            inst.vspeed = 0.0f;
+        }
+        if (inst.obj_type == OBJ_SPINNING_BIRDO_FLOOR || inst.obj_type == OBJ_SPINNING_FORT_BRICK) {
+            inst.active = false;
+            inst.angle = 0.0f;
+        }
+        if (inst.obj_type == OBJ_TURBINE) {
+            inst.flags |= FLAG_KILLER | FLAG_NONSTICK;
+            inst.image_speed = 0.5f;
+        }
+        if (inst.obj_type == OBJ_BLOCK_FAKE) {
+            inst.flags &= ~FLAG_VISIBLE;
+            inst.active = true;
+        }
+        if (inst.obj_type == OBJ_KAMEK) {
+            inst.flags &= ~FLAG_VISIBLE;
+            inst.xscale = 2.0f;
+            inst.yscale = 2.0f;
+            inst.image_speed = 0.0f;
+            inst.image_index = 0.0f;
+            inst.sub_state = 0;
+            inst.timer = 0;
+        }
+        if (inst.obj_type == OBJ_BOUNCY_FRUIT) {
+            inst.flags |= FLAG_KILLER;
+            inst.image_speed = 0.2f;
+            inst.hspeed = 0.0f;
+            inst.vspeed = -5.0f;
+        }
+        if (inst.obj_type == OBJ_EGGPLANT) {
+            inst.flags |= FLAG_KILLER;
+            inst.hspeed = 0.0f;
+            inst.vspeed = 2.5f;
+        }
+        if (inst.obj_type == OBJ_BOUNCE_UP || inst.obj_type == OBJ_BOUNCE_DOWN ||
+            inst.obj_type == OBJ_BOUNCE_LEFT || inst.obj_type == OBJ_BOUNCE_RIGHT) {
+            inst.flags &= ~FLAG_VISIBLE;
+        }
+        if (inst.obj_type == OBJ_SINISTAR) {
+            inst.xscale = 3.0f;
+            inst.yscale = 3.0f;
+            inst.image_speed = 0.0f;
+            inst.active = false;
+            inst.sub_state = 0;
+            inst.timer = 0;
+            inst.warp_x = 0.0f;
+        }
+        if (inst.obj_type == OBJ_ARKA_BRICK || inst.obj_type == OBJ_ARKA_BRICK_SHORT) {
+            inst.flags |= FLAG_SOLID | FLAG_BLOCK | FLAG_VISIBLE;
+        }
+        if (inst.obj_type == OBJ_ROAD_CHEEP) {
+            inst.xscale = 2.0f;
+            inst.yscale = 2.0f;
+            inst.image_speed = 0.5f;
+            inst.angle = 135.0f;
+            float r = inst.angle * 3.14159265f / 180.0f;
+            inst.hspeed = std::cos(r) * 7.5f;
+            inst.vspeed = -std::sin(r) * 7.5f;
+            inst.active = false;
+            inst.alarm[0] = 1 + int(next_rng() % 70u);
+        }
+        if (inst.obj_type == OBJ_ROAD_BULLET_BILL) {
+            inst.flags |= FLAG_KILLER;
+            inst.image_speed = 0.0f;
+            inst.xscale = -1.0f;
+            inst.hspeed = 0.0f;
+            inst.active = false;
+        }
+        if (inst.obj_type == OBJ_SAVE_VERY_EVIL) {
+            if (diff_ > 2) {
+                inst.exists = false;
+            } else {
+                inst.image_speed = 0.0f;
+                inst.hp = 4;
+                inst.active = false;
+            }
+        }
         if (current_room_id_ == 11 && (boss_orbs_ & ORB_KRAIDGIEF)) {
             if (inst.obj_type == OBJ_BLOCK_TRAP_DESTRUCTIBLE ||
                 inst.obj_type == OBJ_DESTROYED_BLOCK ||
@@ -1048,6 +1186,20 @@ void GameEngine::reset_room_instances() {
 
         hex_to_idx_[inst.hex_id] = instances_.size();
         instances_.push_back(inst);
+    }
+
+    // blockFake Other_4: remove any solid OBJ_BLOCK overlapping an OBJ_BLOCK_FAKE on room start
+    for (size_t i = 0; i < instances_.size(); ++i) {
+        if (!instances_[i].exists || instances_[i].obj_type != OBJ_BLOCK_FAKE) continue;
+        float fx = instances_[i].x;
+        float fy = instances_[i].y;
+        for (size_t j = 0; j < instances_.size(); ++j) {
+            if (!instances_[j].exists || instances_[j].obj_type != OBJ_BLOCK) continue;
+            if (instances_[j].x < fx + 32.0f && instances_[j].x + 32.0f > fx &&
+                instances_[j].y < fy + 32.0f && instances_[j].y + 32.0f > fy) {
+                instances_[j].exists = false;
+            }
+        }
     }
 
     // Spawn Kraidgief dynamically in rKraidgiefBoss (room 11) if orb not yet earned
@@ -1777,6 +1929,46 @@ void GameEngine::queue_spawn_object(uint16_t obj_type, float x, float y) {
             inst.vspeed = std::sin(ang) * 1.25f;
             break;
         }
+        case OBJ_MEDUSA_HEAD:
+            inst.sprite_id = int16_t(spr_medusa_);
+            inst.flags = FLAG_VISIBLE | FLAG_KILLER;
+            inst.image_speed = 0.4f;
+            inst.alarm[0] = 50;
+            inst.alarm[1] = 5;
+            inst.param_i = 1;
+            inst.sub_state = 0;
+            break;
+        case OBJ_GHOUL:
+            inst.sprite_id = int16_t(spr_ghoul_);
+            inst.flags = FLAG_VISIBLE;
+            inst.image_speed = 0.0f;
+            inst.image_index = 0.0f;
+            inst.timer = 0;
+            inst.hp = 0;
+            inst.sub_state = 0;
+            break;
+        case OBJ_METROID:
+            inst.sprite_id = int16_t(spr_metroid_);
+            inst.flags = FLAG_VISIBLE;
+            inst.depth = -11;
+            inst.image_speed = 0.15f;
+            inst.sub_state = 0;
+            inst.timer = 0;
+            plat_play_sfx("metroid_noise");
+            break;
+        case OBJ_PLAYSTATION:
+            inst.sprite_id = int16_t(spr_kamek_ps_);
+            inst.flags = FLAG_VISIBLE;
+            inst.depth = -12;
+            inst.image_speed = 0.25f;
+            inst.timer = 0;
+            break;
+        case OBJ_SAVE_VERY_HARD:
+            inst.sprite_id = int16_t(spr_save_very_hard_);
+            inst.flags = FLAG_VISIBLE | FLAG_SAVE;
+            inst.image_speed = 0.0f;
+            inst.image_index = 0.0f;
+            break;
         case OBJ_FIRE_SOMETIMES_UPSIDE:
             inst.sprite_id = int16_t(spr_fire_marker_);
             inst.flags = FLAG_VISIBLE | FLAG_KILLER | FLAG_NONSTICK;
@@ -2945,6 +3137,75 @@ void GameEngine::step_bullets() {
                     inst.flags |= FLAG_SOLID | FLAG_BLOCK;
                     break;
                 }
+            } else if (inst.obj_type == OBJ_MEDUSA_HEAD && inst.sprite_id >= 0) {
+                CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
+                if (bodies_collide(assets_, bb, sb)) {
+                    b.active = false;
+                    plat_play_sfx("song162");
+                    destroy_instance(inst);
+                    break;
+                }
+            } else if (inst.obj_type == OBJ_GHOUL && inst.hp > 0 && inst.sprite_id >= 0) {
+                CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
+                if (bodies_collide(assets_, bb, sb)) {
+                    b.active = false;
+                    --inst.hp;
+                    plat_play_sfx("thud");
+                    if (inst.hp <= 0) {
+                        inst.timer = 601;
+                        inst.sub_state = 3;
+                        inst.flags &= ~FLAG_KILLER;
+                        inst.hspeed = 0.0f;
+                    }
+                    break;
+                }
+            } else if (inst.obj_type == OBJ_CHOZO_ORB && inst.sprite_id >= 0) {
+                CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, 0};
+                if (bodies_collide(assets_, bb, sb)) {
+                    b.active = false;
+                    plat_play_sfx("shatter");
+                    profile_.secrets_mask |= uint8_t(1u << 3);
+                    save_profile_file();
+                    destroy_instance(inst);
+                    break;
+                }
+            } else if ((inst.obj_type == OBJ_ARKA_BRICK || inst.obj_type == OBJ_ARKA_BRICK_SHORT) && inst.sprite_id >= 0) {
+                CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, 0};
+                if (bodies_collide(assets_, bb, sb)) {
+                    b.active = false;
+                    plat_play_sfx("break");
+                    destroy_instance(inst);
+                    break;
+                }
+            } else if (inst.obj_type == OBJ_ROAD_CHEEP && inst.sprite_id >= 0) {
+                CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
+                if (bodies_collide(assets_, bb, sb)) {
+                    b.active = false;
+                    plat_play_sfx("thud");
+                    inst.angle = 270.0f;
+                    inst.hspeed = 0.0f;
+                    inst.vspeed = 7.5f;
+                    inst.active = false;
+                    break;
+                }
+            } else if (inst.obj_type == OBJ_SAVE_VERY_EVIL && inst.sprite_id >= 0) {
+                CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
+                if (bodies_collide(assets_, bb, sb)) {
+                    b.active = false;
+                    if (!inst.active) {
+                        inst.active = true;
+                        if (spr_save_evil_wake_ >= 0) inst.sprite_id = int16_t(spr_save_evil_wake_);
+                        inst.image_speed = 0.6f;
+                    }
+                    plat_play_sfx("kraidgiefroarfast");
+                    --inst.hp;
+                    if (inst.hp <= 0) {
+                        plat_play_sfx("splatter");
+                        queue_spawn_object(OBJ_SAVE_VERY_HARD, inst.xstart, inst.ystart);
+                        destroy_instance(inst);
+                    }
+                    break;
+                }
             } else if (((inst.flags & FLAG_SOLID) || inst.obj_type == OBJ_BLOCK_NISE) && inst.sprite_id >= 0) {
                 CollBody sb = {
                     inst.x, inst.y, inst.xscale, inst.yscale,
@@ -4007,6 +4268,386 @@ void GameEngine::step_instances() {
         if (inst.obj_type == OBJ_MOTHER_BRAIN_PLATFORM && inst.sub_state == 1) {
             if (inst.y > float(room_asset_.header.height) + 64.0f) {
                 destroy_instance(inst);
+            }
+        }
+
+        // === Batch 2 Gameplay Parity ===
+        // rCastlevania: MedusaMaker, MedusaHead, MedusaModifier
+        if (inst.obj_type == OBJ_MEDUSA_MAKER) {
+            if (inst.y >= inst.ystart + 384.0f) { inst.y = inst.ystart + 384.0f; inst.vspeed = -6.25f; }
+            else if (inst.y <= inst.ystart) { inst.y = inst.ystart; inst.vspeed = 6.25f; }
+            if (inst.alarm[0] <= 0) {
+                inst.alarm[0] = 100;
+                if (cam_y_ < inst.y && player_.alive) {
+                    queue_spawn_object(OBJ_MEDUSA_HEAD, inst.x + 16.0f, inst.y + 16.0f);
+                    if (!pending_spawns_.empty()) {
+                        RuntimeInstance& mh = pending_spawns_.back();
+                        float d = (inst.param_i < 0) ? -1.0f : 1.0f;
+                        mh.hspeed = d * 3.75f;
+                        mh.xscale = d;
+                    }
+                }
+            }
+        }
+        if (inst.obj_type == OBJ_MEDUSA_HEAD) {
+            if (inst.alarm[0] <= 0) {
+                inst.sub_state = 0;
+                inst.param_i = (inst.param_i >= 0) ? -1 : 1;
+                inst.alarm[0] = 50;
+            }
+            if (inst.alarm[1] <= 0) {
+                inst.sub_state += 1;
+                inst.alarm[1] = 5;
+            }
+            inst.y += float(inst.sub_state * inst.param_i);
+            if (inst.param_i < 0 && spr_medusa_up_ >= 0) inst.sprite_id = int16_t(spr_medusa_up_);
+            else if (inst.param_i >= 0 && spr_medusa_ >= 0) inst.sprite_id = int16_t(spr_medusa_);
+            // Check MedusaModifier overlap
+            for (size_t j = 0; j < instances_.size(); ++j) {
+                const RuntimeInstance& mm = instances_[j];
+                if (!mm.exists || mm.obj_type != OBJ_MEDUSA_MODIFIER) continue;
+                float mw = 32.0f * std::fabs(mm.xscale);
+                float mh = 32.0f * std::fabs(mm.yscale);
+                if (inst.x >= mm.x - 16.0f && inst.x <= mm.x + mw + 16.0f &&
+                    inst.y >= mm.y && inst.y <= mm.y + mh) {
+                    if (player_.x < inst.x) {
+                        inst.hspeed = -1.875f;
+                        inst.x -= 80.0f;
+                    } else {
+                        destroy_instance(inst);
+                    }
+                    break;
+                }
+            }
+            if (inst.x < -64.0f || inst.x > float(room_asset_.header.width) + 64.0f) {
+                destroy_instance(inst);
+            }
+        }
+
+        // rGraveyard: GhoulGenerator & Ghoul
+        if (inst.obj_type == OBJ_GHOUL_GENERATOR) {
+            bool in_view = (inst.x >= cam_x_ - 32.0f && inst.x <= cam_x_ + float(VIRTUAL_W) + 32.0f &&
+                            inst.y >= cam_y_ - 32.0f && inst.y <= cam_y_ + float(VIRTUAL_H) + 32.0f);
+            if (!in_view) {
+                inst.x -= inst.hspeed;
+            } else {
+                // Bounce off solid blocks
+                for (size_t j = 0; j < instances_.size(); ++j) {
+                    const RuntimeInstance& b = instances_[j];
+                    if (!b.exists || !(b.flags & FLAG_SOLID) || b.sprite_id < 0) continue;
+                    if (std::fabs(inst.x - b.x) < 24.0f && std::fabs(inst.y - b.y) < 24.0f) {
+                        inst.hspeed = (inst.x >= b.x) ? std::fabs(inst.hspeed) : -std::fabs(inst.hspeed);
+                        break;
+                    }
+                }
+                if (inst.alarm[0] <= 0) {
+                    inst.alarm[0] = 175;
+                    queue_spawn_object(OBJ_GHOUL, inst.x + 16.0f, inst.y);
+                }
+            }
+        }
+        if (inst.obj_type == OBJ_GHOUL) {
+            bool in_view = (inst.x >= cam_x_ - 32.0f && inst.x <= cam_x_ + float(VIRTUAL_W) + 32.0f &&
+                            inst.y >= cam_y_ - 32.0f && inst.y <= cam_y_ + float(VIRTUAL_H) + 32.0f);
+            if (inst.sub_state == 0) {
+                ++inst.timer;
+                if ((inst.timer % 4) == 0) inst.xscale = -inst.xscale;
+                if (inst.timer >= 31) {
+                    inst.sub_state = 1;
+                    inst.timer = 0;
+                    inst.image_speed = 0.2f;
+                }
+            } else if (inst.sub_state == 1) {
+                if (inst.image_index >= 4.0f) {
+                    inst.sub_state = 2;
+                    inst.image_speed = 0.0f;
+                    inst.timer = int(next_rng() % 50u);
+                    inst.hspeed = 2.0f * ((inst.xscale >= 0.0f) ? 1.0f : -1.0f);
+                    inst.hp = 4;
+                    inst.flags |= FLAG_KILLER;
+                }
+            } else if (inst.sub_state == 2) {
+                int m6 = inst.timer % 6;
+                if (m6 == 0) inst.image_index = 4.0f;
+                else if (m6 == 2) inst.image_index = 5.0f;
+                ++inst.timer;
+                // Bounce off solid blocks
+                if (inst.sprite_id >= 0) {
+                    CollBody gb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, 4};
+                    for (size_t j = 0; j < instances_.size(); ++j) {
+                        const RuntimeInstance& b = instances_[j];
+                        if (!b.exists || !(b.flags & FLAG_SOLID) || b.sprite_id < 0 || j == i) continue;
+                        CollBody bb = {b.x, b.y, b.xscale, b.yscale, (b.mask_id >= 0) ? b.mask_id : b.sprite_id, 0};
+                        if (bodies_collide(assets_, gb, bb)) {
+                            inst.hspeed = -inst.hspeed;
+                            if (inst.hspeed != 0.0f) {
+                                inst.xscale = std::fabs(inst.xscale) * ((inst.hspeed > 0.0f) ? 1.0f : -1.0f);
+                            }
+                            break;
+                        }
+                    }
+                }
+                if (inst.timer >= 600 || !in_view) {
+                    inst.sub_state = 3;
+                    inst.hspeed = 0.0f;
+                    inst.image_speed = 0.0f;
+                    inst.flags &= ~FLAG_KILLER;
+                }
+            } else if (inst.sub_state == 3) {
+                inst.image_index -= 0.2f;
+                if (inst.image_index < 0.0f) destroy_instance(inst);
+            }
+        }
+
+        // rMetroid: metroidTrap & Metroid
+        if (inst.obj_type == OBJ_METROID_TRAP && inst.active && player_.alive) {
+            float tw = 32.0f * std::fabs(inst.xscale);
+            float th = 32.0f * std::fabs(inst.yscale);
+            if (player_.x >= inst.x && player_.x <= inst.x + tw &&
+                player_.y >= inst.y && player_.y <= inst.y + th) {
+                queue_spawn_object(OBJ_METROID, inst.x + 700.0f, inst.y - 200.0f);
+                destroy_instance(inst);
+            }
+        }
+        if (inst.obj_type == OBJ_METROID) {
+            if (!player_.alive) {
+                inst.hspeed = 0.0f;
+                inst.vspeed = -1.25f;
+            } else if (inst.sub_state == 0) {
+                float ang = std::atan2(player_.y - inst.y, player_.x - inst.x);
+                inst.hspeed = std::cos(ang) * 12.5f;
+                inst.vspeed = std::sin(ang) * 12.5f;
+                if (std::fabs(player_.x - inst.x) < 28.0f && std::fabs(player_.y - inst.y) < 28.0f) {
+                    plat_play_sfx("splatter");
+                    inst.sub_state = 1;
+                    inst.timer = 0;
+                }
+            } else if (inst.sub_state == 1) {
+                ++inst.timer;
+                float ang = std::atan2(player_.y - inst.y, player_.x - inst.x);
+                inst.hspeed = std::cos(ang) * 6.25f;
+                inst.vspeed = std::sin(ang) * 6.25f;
+                if (inst.timer >= 100) {
+                    plat_play_sfx("metroid_noise");
+                    kill_player();
+                    inst.sub_state = 2;
+                    inst.hspeed = 0.0f;
+                    inst.vspeed = -1.25f;
+                }
+            }
+            if (inst.y < -128.0f) destroy_instance(inst);
+        }
+
+        // rFactoryOutskirts: PaintingTrap, SpinningBirdoFloor, blockFake
+        if (inst.obj_type == OBJ_PAINTING_TRAP) {
+            if (inst.sub_state == 0 && player_.alive && inst.sprite_id >= 0) {
+                CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
+                CollBody tb0 = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, 0};
+                CollBody tb1 = {inst.x, inst.y + 32.0f, inst.xscale, inst.yscale, inst.sprite_id, 0};
+                if (bodies_collide(assets_, pb, tb0) || bodies_collide(assets_, pb, tb1)) {
+                    inst.sub_state = 1;
+                }
+            } else if (inst.sub_state == 1) {
+                inst.vspeed += 1.0f;
+                if (inst.y >= inst.ystart + 32.0f) {
+                    inst.y = inst.ystart + 32.0f;
+                    inst.vspeed = 0.0f;
+                    inst.sub_state = 2;
+                    plat_play_sfx("break");
+                    if (player_.alive && inst.sprite_id >= 0) {
+                        CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
+                        CollBody tb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, 0};
+                        if (bodies_collide(assets_, pb, tb)) kill_player();
+                    }
+                }
+            }
+        }
+        if (inst.obj_type == OBJ_SPINNING_BIRDO_FLOOR || inst.obj_type == OBJ_SPINNING_FORT_BRICK) {
+            if (!inst.active && player_.alive && inst.sprite_id >= 0) {
+                CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
+                CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, 0};
+                if (bodies_collide(assets_, pb, sb)) {
+                    inst.active = true;
+                    plat_play_sfx("break");
+                }
+            }
+            if (inst.active) {
+                inst.angle = std::fmod(inst.angle + 22.5f, 360.0f);
+            }
+        }
+        if (inst.obj_type == OBJ_BLOCK_FAKE && inst.active && player_.alive) {
+            if (player_.x >= inst.x - 8.0f && player_.x <= inst.x + 40.0f &&
+                player_.y >= inst.y - 8.0f && player_.y <= inst.y + 40.0f) {
+                plat_play_sfx("megamanappear");
+                for (size_t ti = 0; ti < room_asset_.tiles.size(); ++ti) {
+                    if (!tile_alive_[ti]) continue;
+                    const RoomTile& t = room_asset_.tiles[ti];
+                    if (t.x >= inst.x - 4.0f && t.x < inst.x + 32.0f &&
+                        t.y >= inst.y - 4.0f && t.y < inst.y + 32.0f) {
+                        tile_alive_[ti] = false;
+                    }
+                }
+                destroy_instance(inst);
+            }
+        }
+
+        // rGuyLabyrinth: Kamek & Playstation
+        if (inst.obj_type == OBJ_KAMEK) {
+            bool in_view = (inst.x >= cam_x_ && inst.x <= cam_x_ + float(VIRTUAL_W) &&
+                            inst.y >= cam_y_ && inst.y <= cam_y_ + float(VIRTUAL_H));
+            if (inst.sub_state == 0 && in_view && player_.alive) {
+                inst.sub_state = 1;
+                inst.flags |= FLAG_VISIBLE;
+                plat_play_sfx("alarm");
+            } else if (inst.sub_state == 1) {
+                inst.image_index = std::min(7.0f, inst.image_index + 0.25f);
+                if (inst.image_index >= 7.0f) { inst.sub_state = 2; inst.timer = 0; }
+            } else if (inst.sub_state == 2) {
+                inst.image_index = 8.0f;
+                if (++inst.timer > 28) {
+                    inst.image_index = 9.0f;
+                    inst.sub_state = 3;
+                    inst.timer = 0;
+                    queue_spawn_object(OBJ_PLAYSTATION, inst.x, inst.y);
+                    plat_play_sfx("magic");
+                }
+            } else if (inst.sub_state == 3) {
+                ++inst.timer;
+                inst.image_index = 9.0f + float((inst.timer % 16) < 8 ? 1 : 0);
+                if (inst.timer >= 32) { inst.sub_state = 4; inst.image_index = 7.0f; }
+            } else if (inst.sub_state == 4) {
+                inst.image_index = std::max(0.0f, inst.image_index - 0.25f);
+                if (inst.image_index <= 0.0f) destroy_instance(inst);
+            }
+            inst.xscale = (player_.x >= inst.x) ? 2.0f : -2.0f;
+        }
+        if (inst.obj_type == OBJ_PLAYSTATION) {
+            if (player_.alive) {
+                float ang = std::atan2(player_.y - inst.y, player_.x - inst.x);
+                inst.hspeed = std::cos(ang) * 7.5f;
+                inst.vspeed = std::sin(ang) * 7.5f;
+                if (std::fabs(player_.x - inst.x) < 22.0f && std::fabs(player_.y - inst.y) < 22.0f) {
+                    if ((inst.timer % 10) == 0) {
+                        plat_play_sfx("splatter");
+                        emit_blood_burst(2, player_.x, player_.y, 0.0f, -2.0f);
+                    }
+                    if (++inst.timer >= 50) {
+                        kill_player();
+                        destroy_instance(inst);
+                    }
+                }
+            } else {
+                destroy_instance(inst);
+            }
+        }
+
+        // rGuyFortress2: BouncyFruit, Eggplant, Sinistar
+        if (inst.obj_type == OBJ_BOUNCY_FRUIT || inst.obj_type == OBJ_EGGPLANT) {
+            float spd = (inst.obj_type == OBJ_BOUNCY_FRUIT) ? 5.0f : 2.5f;
+            for (size_t j = 0; j < instances_.size(); ++j) {
+                const RuntimeInstance& bm = instances_[j];
+                if (!bm.exists) continue;
+                if (bm.obj_type < OBJ_BOUNCE_UP || bm.obj_type > OBJ_BOUNCE_RIGHT) continue;
+                if (inst.x >= bm.x - 12.0f && inst.x <= bm.x + 44.0f &&
+                    inst.y >= bm.y - 12.0f && inst.y <= bm.y + 44.0f) {
+                    if (bm.obj_type == OBJ_BOUNCE_UP) { inst.hspeed = 0.0f; inst.vspeed = -spd; }
+                    else if (bm.obj_type == OBJ_BOUNCE_DOWN) { inst.hspeed = 0.0f; inst.vspeed = spd; }
+                    else if (inst.obj_type == OBJ_BOUNCY_FRUIT && bm.obj_type == OBJ_BOUNCE_LEFT) {
+                        inst.hspeed = -spd; inst.vspeed = 0.0f;
+                    } else if (inst.obj_type == OBJ_BOUNCY_FRUIT && bm.obj_type == OBJ_BOUNCE_RIGHT) {
+                        inst.hspeed = spd; inst.vspeed = 0.0f;
+                    }
+                    break;
+                }
+            }
+        }
+        if (inst.obj_type == OBJ_SINISTAR) {
+            if (inst.sub_state == 2) {
+                inst.vspeed -= 0.2f;
+            } else if (inst.active) {
+                if (inst.alarm[0] == 0) {
+                    plat_play_sfx("run_cowd");
+                    inst.alarm[0] = -1;
+                }
+                if (!player_.alive) {
+                    plat_play_sfx("aargh");
+                    inst.sub_state = 2;
+                } else {
+                    inst.warp_x += 0.02f;
+                    float ang = std::atan2(player_.y - inst.y, player_.x - inst.x);
+                    inst.hspeed = std::cos(ang) * inst.warp_x;
+                    inst.vspeed = std::sin(ang) * inst.warp_x;
+                    if (std::fabs(player_.x - inst.x) < 42.0f && std::fabs(player_.y - inst.y) < 42.0f) {
+                        kill_player();
+                        plat_play_sfx("aargh");
+                        inst.sub_state = 2;
+                    }
+                }
+            } else {
+                bool in_view = (inst.x >= cam_x_ && inst.x <= cam_x_ + float(VIRTUAL_W) &&
+                                inst.y >= cam_y_ && inst.y <= cam_y_ + float(VIRTUAL_H));
+                if (in_view && player_.alive) {
+                    bool any_arka = false;
+                    for (size_t j = 0; j < instances_.size(); ++j) {
+                        if (instances_[j].exists &&
+                            (instances_[j].obj_type == OBJ_ARKA_BRICK || instances_[j].obj_type == OBJ_ARKA_BRICK_SHORT)) {
+                            any_arka = true;
+                            break;
+                        }
+                    }
+                    if (!any_arka) {
+                        inst.active = true;
+                        inst.depth = -1;
+                        inst.alarm[0] = 110;
+                        inst.image_speed = 0.2f;
+                        inst.warp_x = 0.5f;
+                        plat_play_sfx("beware_i");
+                    }
+                }
+            }
+        }
+
+        // rGuyRoad: RoadCheep & RoadBulletBill
+        if (inst.obj_type == OBJ_ROAD_CHEEP) {
+            if (player_.x > 8128.0f) {
+                destroy_instance(inst);
+            } else {
+                if (!inst.active && inst.alarm[0] <= 0) inst.active = true;
+                if (inst.active) {
+                    if (++inst.timer > 5) {
+                        inst.angle = std::fmod(inst.angle + 11.25f, 360.0f);
+                        float r = inst.angle * 3.14159265f / 180.0f;
+                        inst.hspeed = std::cos(r) * 7.5f;
+                        inst.vspeed = -std::sin(r) * 7.5f;
+                        inst.timer = 0;
+                    }
+                }
+                if (player_.alive && std::fabs(player_.x - inst.x) < 24.0f && std::fabs(player_.y - inst.y) < 24.0f) {
+                    player_.hspeed = -8.0f;
+                    player_.vspeed = -8.0f;
+                    player_.carted = false;
+                    plat_play_sfx("pound");
+                }
+                if (inst.y > float(room_asset_.header.height) + 128.0f) destroy_instance(inst);
+            }
+        }
+        if (inst.obj_type == OBJ_ROAD_BULLET_BILL) {
+            if (!inst.active && inst.x <= cam_x_ + float(VIRTUAL_W) + 64.0f && inst.x >= cam_x_ - 64.0f) {
+                inst.active = true;
+                inst.hspeed = -8.0f;
+            }
+            if (inst.active && inst.x < cam_x_ - 128.0f) destroy_instance(inst);
+        }
+
+        // rGuyTower: saveVeryEvil
+        if (inst.obj_type == OBJ_SAVE_VERY_EVIL && inst.active && player_.alive) {
+            float ang = std::atan2((player_.y - 16.0f) - inst.y, (player_.x - 16.0f) - inst.x);
+            inst.hspeed = std::cos(ang) * 2.5f;
+            inst.vspeed = std::sin(ang) * 2.5f;
+            if (inst.sprite_id >= 0) {
+                CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
+                CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
+                if (bodies_collide(assets_, pb, sb)) kill_player();
             }
         }
 

@@ -719,6 +719,182 @@ static int run_headless_test(const std::string& assets_root) {
                     mb_esc->timer, plat_esc->vspeed);
     }
 
+    // Batch 2 verification: remaining traps, enemies, and room gimmicks
+    {
+        auto find_first_obj = [&](int obj_type) -> const RuntimeInstance* {
+            for (const auto& inst : engine.instances()) {
+                if (inst.exists && inst.obj_type == obj_type) return &inst;
+            }
+            return nullptr;
+        };
+
+        // 1. rCastlevania (7): MedusaMaker -> spawns MedusaHead, bullet kills MedusaHead
+        engine.change_room(7, true, 160.0f, true, 100.0f, 0.0f, 0.0f, false);
+        int n_mm = count_obj(OBJ_MEDUSA_MAKER);
+        int n_mmod = count_obj(OBJ_MEDUSA_MODIFIER);
+        if (n_mm < 1 || n_mmod < 1) {
+            std::fprintf(stderr, "FAIL: rCastlevania Batch 2 missing (mm=%d mmod=%d)\n", n_mm, n_mmod);
+            return 1;
+        }
+        const RuntimeInstance* mm = find_first_obj(OBJ_MEDUSA_MAKER);
+        engine.set_player_pos_for_test(mm->x + 120.0f, mm->y - 200.0f);
+        for (int f = 0; f < 130 && count_obj(OBJ_MEDUSA_HEAD) == 0; ++f) engine.step(0);
+        const RuntimeInstance* mh = find_first_obj(OBJ_MEDUSA_HEAD);
+        if (!mh) {
+            std::fprintf(stderr, "FAIL: MedusaMaker did not spawn MedusaHead\n");
+            return 1;
+        }
+        uint32_t mh_hex = mh->hex_id;
+        engine.set_player_pos_for_test(mh->x - 24.0f, mh->y);
+        engine.step(BTN_RIGHT | BTN_SHOOT);
+        for (int f = 0; f < 10; ++f) {
+            engine.step(0);
+            const RuntimeInstance* chk = engine.find_instance_by_hex(mh_hex);
+            if (!chk || !chk->exists) break;
+        }
+        if (const RuntimeInstance* chk = engine.find_instance_by_hex(mh_hex)) {
+            if (chk->exists) {
+                std::fprintf(stderr, "FAIL: bullet did not destroy MedusaHead\n");
+                return 1;
+            }
+        }
+
+        // 2. rGraveyard (4): GhoulGenerator -> spawns Ghoul
+        engine.change_room(4, true, 100.0f, true, 100.0f, 0.0f, 0.0f, false);
+        const RuntimeInstance* gg = find_first_obj(OBJ_GHOUL_GENERATOR);
+        if (!gg) {
+            std::fprintf(stderr, "FAIL: rGraveyard missing GhoulGenerator\n");
+            return 1;
+        }
+        engine.set_player_pos_for_test(gg->x, gg->y - 64.0f);
+        for (int f = 0; f < 200 && count_obj(OBJ_GHOUL) == 0; ++f) engine.step(0);
+        if (count_obj(OBJ_GHOUL) < 1) {
+            std::fprintf(stderr, "FAIL: GhoulGenerator did not spawn Ghoul\n");
+            return 1;
+        }
+
+        // 3. rMetroid (5): metroidTrap + ChozoOrb shatter -> secret4
+        engine.change_room(5, true, 100.0f, true, 100.0f, 0.0f, 0.0f, false);
+        const RuntimeInstance* mtrap = find_first_obj(OBJ_METROID_TRAP);
+        const RuntimeInstance* corb = find_first_obj(OBJ_CHOZO_ORB);
+        if (!mtrap || !corb) {
+            std::fprintf(stderr, "FAIL: rMetroid Batch 2 missing (trap=%d orb=%d)\n",
+                         mtrap ? 1 : 0, corb ? 1 : 0);
+            return 1;
+        }
+        uint32_t corb_hex = corb->hex_id;
+        engine.set_secrets_mask_for_test(uint8_t(engine.secrets_mask() & ~(1u << 3)));
+        engine.set_player_pos_for_test(corb->x + 40.0f, corb->y + 12.0f);
+        engine.step(BTN_LEFT | BTN_SHOOT);
+        for (int f = 0; f < 10; ++f) {
+            engine.step(0);
+            const RuntimeInstance* chk = engine.find_instance_by_hex(corb_hex);
+            if (!chk || !chk->exists) break;
+        }
+        const RuntimeInstance* corb_after = engine.find_instance_by_hex(corb_hex);
+        if ((corb_after && corb_after->exists) || !(engine.secrets_mask() & (1u << 3))) {
+            std::fprintf(stderr, "FAIL: ChozoOrb shatter or secret4 unlock failed (exists=%d mask=0x%X)\n",
+                         (corb_after && corb_after->exists) ? 1 : 0, int(engine.secrets_mask()));
+            return 1;
+        }
+
+        // 4. rFactoryOutskirts (6): PaintingTrap, SpinningBirdoFloor, Turbine, blockFake
+        engine.change_room(6, true, 100.0f, true, 100.0f, 0.0f, 0.0f, false);
+        const RuntimeInstance* pt = find_first_obj(OBJ_PAINTING_TRAP);
+        if (!pt || count_obj(OBJ_SPINNING_BIRDO_FLOOR) < 1 ||
+            count_obj(OBJ_TURBINE) < 1 || count_obj(OBJ_BLOCK_FAKE) < 1) {
+            std::fprintf(stderr, "FAIL: rFactoryOutskirts Batch 2 objects missing\n");
+            return 1;
+        }
+        uint32_t pt_hex = pt->hex_id;
+        float pt_y0 = pt->y;
+        engine.set_player_pos_for_test(pt->x + 16.0f, pt->y + 40.0f);
+        for (int f = 0; f < 10; ++f) engine.step(0);
+        const RuntimeInstance* pt_after = engine.find_instance_by_hex(pt_hex);
+        if (!pt_after || pt_after->y <= pt_y0) {
+            std::fprintf(stderr, "FAIL: PaintingTrap did not drop (y0=%.1f y=%.1f)\n",
+                         pt_y0, pt_after ? pt_after->y : -1.0f);
+            return 1;
+        }
+
+        // 5. rGuyLabyrinth (15): Kamek -> spawns Playstation
+        engine.change_room(15, true, 100.0f, true, 100.0f, 0.0f, 0.0f, false);
+        const RuntimeInstance* km = find_first_obj(OBJ_KAMEK);
+        if (!km) {
+            std::fprintf(stderr, "FAIL: rGuyLabyrinth missing Kamek\n");
+            return 1;
+        }
+        engine.set_player_pos_for_test(km->x - 160.0f, km->y);
+        for (int f = 0; f < 120 && count_obj(OBJ_PLAYSTATION) == 0; ++f) engine.step(0);
+        if (count_obj(OBJ_PLAYSTATION) < 1) {
+            std::fprintf(stderr, "FAIL: Kamek did not spawn Playstation\n");
+            return 1;
+        }
+
+        // 6. rGuyFortress2 (16): BouncyFruit, Eggplant, SpinningFortBrick, ArkaBrick -> Sinistar
+        engine.change_room(16, true, 100.0f, true, 100.0f, 0.0f, 0.0f, false);
+        const RuntimeInstance* sini = find_first_obj(OBJ_SINISTAR);
+        if (!sini || count_obj(OBJ_BOUNCY_FRUIT) < 1 || count_obj(OBJ_EGGPLANT) < 1 ||
+            count_obj(OBJ_SPINNING_FORT_BRICK) < 1 ||
+            (count_obj(OBJ_ARKA_BRICK) + count_obj(OBJ_ARKA_BRICK_SHORT)) < 1) {
+            std::fprintf(stderr, "FAIL: rGuyFortress2 Batch 2 objects missing\n");
+            return 1;
+        }
+        uint32_t sini_hex = sini->hex_id;
+        float sini_x = sini->x, sini_y = sini->y;
+        std::vector<uint32_t> arka_hexes;
+        for (const auto& inst : engine.instances()) {
+            if (inst.exists && (inst.obj_type == OBJ_ARKA_BRICK || inst.obj_type == OBJ_ARKA_BRICK_SHORT)) {
+                arka_hexes.push_back(inst.hex_id);
+            }
+        }
+        for (size_t i = 0; i < arka_hexes.size(); ++i) {
+            if (RuntimeInstance* b = engine.find_instance_by_hex_mut(arka_hexes[i])) b->exists = false;
+        }
+        engine.set_player_pos_for_test(sini_x, sini_y + 120.0f);
+        for (int f = 0; f < 5; ++f) engine.step(0);
+        const RuntimeInstance* sini_after = engine.find_instance_by_hex(sini_hex);
+        if (!sini_after || !sini_after->active) {
+            std::fprintf(stderr, "FAIL: Sinistar did not awaken after ArkaBricks cleared\n");
+            return 1;
+        }
+
+        // 7. rGuyRoad (9): RoadCheep & RoadBulletBill
+        engine.change_room(9, true, 100.0f, true, 100.0f, 0.0f, 0.0f, false);
+        if (count_obj(OBJ_ROAD_CHEEP) < 1 || count_obj(OBJ_ROAD_BULLET_BILL) < 1) {
+            std::fprintf(stderr, "FAIL: rGuyRoad Batch 2 objects missing\n");
+            return 1;
+        }
+
+        // 8. rGuyTower (17): saveVeryEvil 4 hits -> spawns real OBJ_SAVE_VERY_HARD
+        engine.change_room(17, true, 100.0f, true, 100.0f, 0.0f, 0.0f, false);
+        const RuntimeInstance* sve = find_first_obj(OBJ_SAVE_VERY_EVIL);
+        if (!sve) {
+            std::fprintf(stderr, "FAIL: rGuyTower missing saveVeryEvil\n");
+            return 1;
+        }
+        uint32_t sve_hex = sve->hex_id;
+        int svh_before = count_obj(OBJ_SAVE_VERY_HARD);
+        for (int shot = 0; shot < 8; ++shot) {
+            const RuntimeInstance* cur = engine.find_instance_by_hex(sve_hex);
+            if (!cur || !cur->exists) break;
+            engine.set_player_pos_for_test(cur->x + 96.0f, cur->y + 16.0f);
+            engine.step(BTN_LEFT | BTN_SHOOT);
+            for (int f = 0; f < 8; ++f) {
+                engine.step(0);
+                cur = engine.find_instance_by_hex(sve_hex);
+                if (!cur || !cur->exists) break;
+            }
+        }
+        const RuntimeInstance* sve_after = engine.find_instance_by_hex(sve_hex);
+        if ((sve_after && sve_after->exists) || count_obj(OBJ_SAVE_VERY_HARD) <= svh_before) {
+            std::fprintf(stderr, "FAIL: saveVeryEvil did not transform into OBJ_SAVE_VERY_HARD (exists=%d svh=%d->%d)\n",
+                         (sve_after && sve_after->exists) ? 1 : 0, svh_before, count_obj(OBJ_SAVE_VERY_HARD));
+            return 1;
+        }
+        std::printf("PASS: Batch 2 verified (Castlevania, Graveyard, Metroid, Factory, Labyrinth, Fortress2, Road, Tower)\n");
+    }
+
     float peak_mb = float(engine.assets().peak_tex_ram_bytes()) / (1024.0f * 1024.0f);
     std::printf("PASS: Peak streamed texture RAM across all 22 rooms = %.2f MB (PSP-1000 friendly: %s)\n",
                 peak_mb, (peak_mb < 16.0f) ? "YES" : "NO");
