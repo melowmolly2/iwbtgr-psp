@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_executable(iwbtgr_psp
     src/main.cpp
     src/core/assets.cpp
+    src/core/bosses.cpp
     src/core/bot.cpp
     src/core/collision.cpp
     src/core/engine.cpp

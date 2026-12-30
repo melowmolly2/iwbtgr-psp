@@ -99,17 +99,24 @@ struct EnemyBullet {
     bool active;
     float x, y;
     float hspeed, vspeed;
+    float xscale, yscale;
     float angle;
     int sprite_id;
     float image_index;
+    uint8_t kind;
+    int timer;
+    float aux;
 };
 
 struct BulletEntity {
     bool active;
     float x, y;
     float hspeed;
+    float vspeed;
     int alarm0;
     float image_index;
+    uint8_t valid;
+    uint8_t invalid;
 };
 
 struct ParticleEntity {
@@ -142,7 +149,7 @@ class GameEngine {
     friend class BossRushBot;
 public:
     static const int MAX_BULLETS = 8;
-    static const int MAX_ENEMY_BULLETS = 32;
+    static const int MAX_ENEMY_BULLETS = 64;
     static const int MAX_PARTICLES = 280;
 
     struct GameSnapshot {
@@ -208,6 +215,7 @@ public:
     const AssetManager& assets() const { return assets_; }
     const RuntimeInstance* find_instance_by_hex(uint32_t hex_id) const;
     RuntimeInstance* find_instance_by_hex_mut(uint32_t hex_id);
+    const std::vector<RuntimeInstance>& instances() const { return instances_; }
     bool has_save() const { return save_.valid != 0; }
     bool game_over_active() const { return game_over_active_; }
     int diff() const { return diff_; }
@@ -268,6 +276,23 @@ private:
     void flush_pending_spawns();
     void on_boss_defeated(uint16_t orb_bit, const char* banner,
                           int story_room, bool use_story_xy, float story_x, float story_y);
+
+    // Phase 1 GM8.2 Boss Parity (src/core/bosses.cpp)
+    void spawn_boss_eb_ex(float ex, float ey, float vx, float vy, int sid,
+                          float xs = 1.0f, float ys = 1.0f, uint8_t kind = 0, float aux = 0.0f);
+    RuntimeInstance& queue_boss_subobject(uint16_t obj_type, float x, float y,
+                                          int spr_id, float xs, float ys,
+                                          uint16_t flags, int16_t depth);
+    void step_boss_dracula(RuntimeInstance& inst);
+    void step_boss_birdo(RuntimeInstance& inst);
+    void step_boss_clown_car(RuntimeInstance& inst);
+    void step_boss_kraidgief(RuntimeInstance& inst);
+    void step_boss_mother_brain(RuntimeInstance& inst);
+    void step_boss_dragon(RuntimeInstance& inst);
+    void step_boss_guy(RuntimeInstance& inst);
+    void step_boss_subobject(RuntimeInstance& inst);
+    bool handle_bullet_vs_boss(BulletEntity& b, RuntimeInstance& inst);
+    void render_boss_overlays();
 
     bool place_free(float x, float y) const;
     void move_contact_solid(float dir_deg, float max_dist);
@@ -341,6 +366,49 @@ private:
     int spr_quick_laser_ = -1;
     int spr_fire_marker_ = -1;
     int spr_block_ = -1;
+
+    // Phase 1 GM8.2 Boss Parity cached sprites
+    int spr_bowser_ = -1;
+    int spr_wart_ = -1;
+    int spr_wily_ = -1;
+    int spr_propeller_ = -1;
+    int spr_bowser_rocket_ = -1;
+    int spr_clown_car_eyes_ = -1;
+    int spr_bowser_bomb_ = -1;
+    int spr_bowser_bomb_flash_ = -1;
+    int spr_bowser_explosion_ = -1;
+    int spr_wart_banzai_ = -1;
+    int spr_wily_fireball_ = -1;
+    int spr_wily_fire_pillar_ = -1;
+    int spr_wily_ball_ = -1;
+    int spr_drac_glass_ = -1;
+    int spr_drac_true_form_ = -1;
+    int spr_waddle_death_ = -1;
+    int spr_ectoplasm_ = -1;
+    int spr_laza_ = -1;
+    int spr_fly_guy_ = -1;
+    int spr_egg_ = -1;
+    int spr_egg_hitbox_ = -1;
+    int spr_kraidgief_chop_ = -1;
+    int spr_kraidgief_punch_ = -1;
+    int spr_kraidgief_lariet_ = -1;
+    int spr_kraidgief_headbutt_ = -1;
+    int spr_kraidgief_dying_ = -1;
+    int spr_kraidgief_fire_ = -1;
+    int spr_kg_hadouken_ = -1;
+    int spr_blanka_ = -1;
+    int spr_kg_fire_side_ = -1;
+    int spr_kg_fire_down_ = -1;
+    int spr_dragon_devilism_ = -1;
+    int spr_guy_die_ = -1;
+    int spr_geye_nuts_ = -1;
+    int spr_geye_pain_ = -1;
+    int spr_geye_splat_ = -1;
+    int spr_guy_tooth_ = -1;
+    int spr_guy_brow_ = -1;
+    int spr_guy_mouth_ = -1;
+    int spr_grenade_ = -1;
+    int spr_tourian_debris_ = -1;
 
     GameState state_ = STATE_TITLE;
     DisplayMode display_mode_ = DISPLAY_LETTERBOX;

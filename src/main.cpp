@@ -191,27 +191,57 @@ static int run_headless_test(const std::string& assets_root) {
                     float(engine.assets().total_tex_ram_bytes()) / (1024.0f * 1024.0f));
     }
 
-    // Verify Dracula boss AI activates, teleports, fires projectiles, and renders Boss HP bar
+    auto count_obj = [&](uint16_t ot) {
+        int c = 0;
+        const auto& insts = engine.instances();
+        for (size_t i = 0; i < insts.size(); ++i) {
+            if (insts[i].exists && insts[i].obj_type == ot) ++c;
+        }
+        return c;
+    };
+
+    // Verify Dracula boss AI (DraculaIntro + DracGlass -> teleport + 6-attack GM8.2 table)
     engine.change_room(12, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
     engine.step(BTN_SKIP);
-    for (int f = 0; f < 95; ++f) engine.step(0);
-    if (engine.active_enemy_bullets() < 1) {
-        std::fprintf(stderr, "FAIL: Dracula boss did not fire projectiles\n");
+    if (count_obj(OBJ_DRAC_GLASS) < 1) {
+        std::fprintf(stderr, "FAIL: DraculaIntro did not throw DracGlass on skip\n");
+        return 1;
+    }
+    for (int f = 0; f < 25; ++f) engine.step(BTN_LEFT);
+    bool drac_attacked = false;
+    for (int f = 0; f < 280; ++f) {
+        engine.step(0);
+        if (engine.active_enemy_bullets() >= 1 || count_obj(OBJ_DRAC_SPIRAL) >= 1) {
+            drac_attacked = true;
+            break;
+        }
+    }
+    if (!drac_attacked) {
+        std::fprintf(stderr, "FAIL: Dracula boss did not fire projectiles (alive=%d, p=(%.0f,%.0f))\n",
+                     engine.player().alive ? 1 : 0, engine.player().x, engine.player().y);
         return 1;
     }
     engine.render();
     plat_save_screenshot("screenshot_rDracula_fight.bmp");
-    std::printf("PASS: Dracula boss AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
+    std::printf("PASS: Dracula boss AI active (enemy_bullets=%d, spirals=%d)\n",
+                engine.active_enemy_bullets(), count_obj(OBJ_DRAC_SPIRAL));
 
-    // Verify Mecha Birdo AI (room 13) + solid cloud floor keeps Kid alive
+    // Verify Mecha Birdo AI (room 13): walkable MechaEgg spawn + solid cloud floor keeps Kid alive
     engine.change_room(13, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
-    for (int f = 0; f < 105; ++f) engine.step(0);
+    bool birdo_egg = false;
+    for (int f = 0; f < 420; ++f) {
+        engine.step(0);
+        if (count_obj(OBJ_MECHA_EGG) >= 1) {
+            birdo_egg = true;
+            break;
+        }
+    }
     if (!engine.player().alive) {
         std::fprintf(stderr, "FAIL: Kid died in rMechaBirdoBoss (y=%.1f)\n", engine.player().y);
         return 1;
     }
-    if (engine.active_enemy_bullets() < 1) {
-        std::fprintf(stderr, "FAIL: Mecha Birdo did not fire projectiles\n");
+    if (!birdo_egg) {
+        std::fprintf(stderr, "FAIL: Mecha Birdo did not spawn MechaEgg\n");
         return 1;
     }
     // Verify Kid turnaround next to left wall (x=-32..0) does not stick/embed
@@ -227,26 +257,43 @@ static int run_headless_test(const std::string& assets_root) {
     std::printf("PASS: wall turnaround clean (%.2f -> %.2f)\n", x_wall, engine.player().x);
     engine.render();
     plat_save_screenshot("screenshot_rMechaBirdo_fight.bmp");
-    std::printf("PASS: Mecha Birdo boss AI active & Kid alive (enemy_bullets=%d, y=%.1f)\n",
-                engine.active_enemy_bullets(), engine.player().y);
+    std::printf("PASS: Mecha Birdo boss AI active & Kid alive (eggs=%d, y=%.1f)\n",
+                count_obj(OBJ_MECHA_EGG), engine.player().y);
 
-    // Verify Bowser / ClownCar AI (room 10)
+    // Verify Bowser / ClownCar AI (room 10): pBowserSwoosh -> pBowserDash -> BowserBomb
     engine.change_room(10, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
     engine.step(BTN_SKIP);
-    for (int f = 0; f < 100; ++f) engine.step(0);
-    if (engine.active_enemy_bullets() < 1) {
-        std::fprintf(stderr, "FAIL: Bowser did not fire projectiles\n");
+    bool bowser_bombed = false;
+    for (int f = 0; f < 750; ++f) {
+        engine.step(0);
+        if (count_obj(OBJ_BOWSER_BOMB) >= 1 || count_obj(OBJ_BOWSER_EXPLOSION) >= 1) {
+            bowser_bombed = true;
+            break;
+        }
+    }
+    if (!bowser_bombed) {
+        std::fprintf(stderr, "FAIL: Bowser did not drop BowserBomb\n");
         return 1;
     }
     engine.render();
     plat_save_screenshot("screenshot_rBowser_fight.bmp");
-    std::printf("PASS: Bowser boss AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
+    std::printf("PASS: Bowser boss AI active (bombs=%d, explosions=%d)\n",
+                count_obj(OBJ_BOWSER_BOMB), count_obj(OBJ_BOWSER_EXPLOSION));
 
-    // Verify Kraidgief dynamic spawn + AI (room 11)
+    // Verify Kraidgief dynamic spawn + intro rise + Phase 0 chop/punch debris (room 11)
     engine.change_room(11, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
     engine.set_player_pos_for_test(48.0f, 640.0f);
-    for (int f = 0; f < 175; ++f) engine.step(0);
-    if (engine.active_enemy_bullets() < 1) {
+    for (int f = 0; f < 60; ++f) engine.step(0);
+    engine.step(BTN_SKIP);
+    bool kg_attacked = false;
+    for (int f = 0; f < 300; ++f) {
+        engine.step(0);
+        if (engine.active_enemy_bullets() >= 1) {
+            kg_attacked = true;
+            break;
+        }
+    }
+    if (!kg_attacked) {
         std::fprintf(stderr, "FAIL: Kraidgief did not fire projectiles (alive=%d, p=(%.0f,%.0f))\n",
                      engine.player().alive ? 1 : 0, engine.player().x, engine.player().y);
         return 1;
@@ -258,19 +305,34 @@ static int run_headless_test(const std::string& assets_root) {
     // Verify The Guy Phase 1 AI (room 18)
     engine.change_room(18, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
     engine.step(BTN_SKIP);
-    for (int f = 0; f < 75; ++f) engine.step(0);
-    if (engine.active_enemy_bullets() < 1) {
-        std::fprintf(stderr, "FAIL: The Guy (Phase 1) did not fire projectiles\n");
+    bool guy_attacked = false;
+    for (int f = 0; f < 220; ++f) {
+        engine.step(0);
+        if (engine.active_enemy_bullets() >= 1 || count_obj(OBJ_GUY_FIRE_PILLAR) >= 1) {
+            guy_attacked = true;
+            break;
+        }
+    }
+    if (!guy_attacked) {
+        std::fprintf(stderr, "FAIL: The Guy (Phase 1) did not attack\n");
         return 1;
     }
     engine.render();
     plat_save_screenshot("screenshot_rGuyBoss_fight.bmp");
-    std::printf("PASS: The Guy Phase 1 AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
+    std::printf("PASS: The Guy Phase 1 AI active (enemy_bullets=%d, pillars=%d)\n",
+                engine.active_enemy_bullets(), count_obj(OBJ_GUY_FIRE_PILLAR));
 
     // Verify Mother Brain AI (rMetroid, room 5, inside Mother Brain's screen 0..800, 1216..1824)
     engine.change_room(5, true, 632.0f, true, 1520.0f, 0.0f, 0.0f, false);
-    for (int f = 0; f < 80; ++f) engine.step(0);
-    if (engine.active_enemy_bullets() < 1) {
+    bool mb_attacked = false;
+    for (int f = 0; f < 160; ++f) {
+        engine.step(0);
+        if (engine.active_enemy_bullets() >= 1) {
+            mb_attacked = true;
+            break;
+        }
+    }
+    if (!mb_attacked) {
         std::fprintf(stderr, "FAIL: Mother Brain did not fire projectiles (alive=%d, p=(%.0f,%.0f))\n",
                      engine.player().alive ? 1 : 0, engine.player().x, engine.player().y);
         return 1;
@@ -279,10 +341,42 @@ static int run_headless_test(const std::string& assets_root) {
     plat_save_screenshot("screenshot_rMotherBrain_fight.bmp");
     std::printf("PASS: Mother Brain boss AI active (enemy_bullets=%d)\n", engine.active_enemy_bullets());
 
+    // Verify AscentSpeedMod in rGuyTower (room 17): speeds up active AscentPlatform vspeed by -1
+    engine.change_room(17, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    int mods_before = count_obj(OBJ_ASCENT_SPEED_MOD);
+    if (mods_before != 2) {
+        std::fprintf(stderr, "FAIL: expected 2 AscentSpeedMod in rGuyTower, got %d\n", mods_before);
+        return 1;
+    }
+    // Activate AscentPlatform and touch first AscentSpeedMod at (32, 1824)
+    RuntimeInstance* ap_mod = engine.find_instance_by_hex_mut(0x00105340u);
+    if (ap_mod) {
+        ap_mod->active = true;
+        ap_mod->vspeed = -1.0f;
+    }
+    engine.set_player_pos_for_test(40.0f, 1830.0f);
+    engine.step(0);
+    int mods_after = count_obj(OBJ_ASCENT_SPEED_MOD);
+    float ap_vspd = ap_mod ? ap_mod->vspeed : 0.0f;
+    if (mods_after != 1 || ap_vspd > -1.9f) {
+        std::fprintf(stderr, "FAIL: AscentSpeedMod did not accelerate AscentPlatform (mods=%d, vspeed=%.2f)\n",
+                     mods_after, ap_vspd);
+        return 1;
+    }
+    std::printf("PASS: AscentSpeedMod accelerated AscentPlatform (mods=%d->%d, vspeed=%.2f)\n",
+                mods_before, mods_after, ap_vspd);
+
     // Verify Mecha Dragon AI (rGuyRoad, room 9)
     engine.change_room(9, true, 23680.0f, true, 480.0f, 0.0f, 0.0f, false);
-    for (int f = 0; f < 130; ++f) engine.step(0);
-    if (engine.active_enemy_bullets() < 1) {
+    bool dragon_fired = false;
+    for (int f = 0; f < 220; ++f) {
+        engine.step(0);
+        if (engine.active_enemy_bullets() >= 1) {
+            dragon_fired = true;
+            break;
+        }
+    }
+    if (!dragon_fired) {
         std::fprintf(stderr, "FAIL: Mecha Dragon did not fire projectiles (alive=%d, p=(%.0f,%.0f))\n",
                      engine.player().alive ? 1 : 0, engine.player().x, engine.player().y);
         return 1;

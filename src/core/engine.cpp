@@ -74,6 +74,47 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     spr_quick_laser_ = assets_.find_sprite("sprQuickLaser");
     spr_fire_marker_ = assets_.find_sprite("sprFireMarker");
     spr_block_ = assets_.find_sprite("sprBlock");
+    spr_bowser_ = assets_.find_sprite("sprBowser");
+    spr_wart_ = assets_.find_sprite("sprWart");
+    spr_wily_ = assets_.find_sprite("sprWily");
+    spr_propeller_ = assets_.find_sprite("sprPropeller");
+    spr_bowser_rocket_ = assets_.find_sprite("sprBowserRocket");
+    spr_clown_car_eyes_ = assets_.find_sprite("sprClownCarEyes");
+    spr_bowser_bomb_ = assets_.find_sprite("sprBowserBomb");
+    spr_bowser_bomb_flash_ = assets_.find_sprite("sprBowserBombFlashing");
+    spr_bowser_explosion_ = assets_.find_sprite("sprBowserExplosion");
+    spr_wart_banzai_ = assets_.find_sprite("sprWartBanzai");
+    spr_wily_fireball_ = assets_.find_sprite("sprWilyFireball");
+    spr_wily_fire_pillar_ = assets_.find_sprite("sprWilyFirePillar");
+    spr_wily_ball_ = assets_.find_sprite("sprWilyBall");
+    spr_drac_glass_ = assets_.find_sprite("sprDraculaGlass");
+    spr_drac_true_form_ = assets_.find_sprite("sprDraculasTrueForm");
+    spr_waddle_death_ = assets_.find_sprite("sprWaddleDeath");
+    spr_ectoplasm_ = assets_.find_sprite("sprEctoplasm");
+    spr_laza_ = assets_.find_sprite("sprLaza");
+    spr_fly_guy_ = assets_.find_sprite("sprFlyGuy");
+    spr_egg_ = assets_.find_sprite("sprEgg");
+    spr_egg_hitbox_ = assets_.find_sprite("sprEggHitbox");
+    spr_kraidgief_chop_ = assets_.find_sprite("sprKraidgiefChop");
+    spr_kraidgief_punch_ = assets_.find_sprite("sprKraidgiefPunch");
+    spr_kraidgief_lariet_ = assets_.find_sprite("sprKraidgiefLariet");
+    spr_kraidgief_headbutt_ = assets_.find_sprite("sprKraidgiefHeadbutt");
+    spr_kraidgief_dying_ = assets_.find_sprite("sprKraidgiefDying");
+    spr_kraidgief_fire_ = assets_.find_sprite("sprKraidgiefFire");
+    spr_kg_hadouken_ = assets_.find_sprite("sprKGHadouken");
+    spr_blanka_ = assets_.find_sprite("sprBlanka");
+    spr_kg_fire_side_ = assets_.find_sprite("sprKGFireSide");
+    spr_kg_fire_down_ = assets_.find_sprite("sprKGFireDown");
+    spr_dragon_devilism_ = assets_.find_sprite("sprDragonDevilism");
+    spr_guy_die_ = assets_.find_sprite("sprGuyDie");
+    spr_geye_nuts_ = assets_.find_sprite("sprGeyeNuts");
+    spr_geye_pain_ = assets_.find_sprite("sprGeyePain");
+    spr_geye_splat_ = assets_.find_sprite("sprGeyeSplat");
+    spr_guy_tooth_ = assets_.find_sprite("sprGuyTooth");
+    spr_guy_brow_ = assets_.find_sprite("sprGuybrow");
+    spr_guy_mouth_ = assets_.find_sprite("sprGuyMouth");
+    spr_grenade_ = assets_.find_sprite("sprGrenade");
+    spr_tourian_debris_ = assets_.find_sprite("sprTourianDebris");
     if (spr_snifit_bullet_ < 0) spr_snifit_bullet_ = spr_cherry_;
 
     if (spr_mask_ < 0 || spr_idle_ < 0 || spr_run_ < 0 || spr_jump_ < 0 || spr_fall_ < 0) {
@@ -180,21 +221,54 @@ bool GameEngine::load_room_by_id(int room_id) {
         extra_sprs.push_back(spr_bird_);
     } else if (room_id == 5) {
         extra_sprs.push_back(spr_first_room_barrier_);
+        extra_sprs.push_back(spr_tourian_debris_);
     } else if (room_id == 6) {
         extra_sprs.push_back(spr_turret_);
     } else if (room_id == 9) {
         extra_sprs.push_back(spr_dragon_fire_);
+        extra_sprs.push_back(spr_dragon_devilism_);
     } else if (room_id == 10) {
         extra_sprs.push_back(spr_bowser_fire_);
+        extra_sprs.push_back(spr_bowser_);
+        extra_sprs.push_back(spr_wart_);
+        extra_sprs.push_back(spr_wily_);
+        extra_sprs.push_back(spr_propeller_);
+        extra_sprs.push_back(spr_bowser_rocket_);
+        extra_sprs.push_back(spr_clown_car_eyes_);
+        extra_sprs.push_back(spr_bowser_bomb_);
+        extra_sprs.push_back(spr_bowser_bomb_flash_);
+        extra_sprs.push_back(spr_bowser_explosion_);
+        extra_sprs.push_back(spr_wart_banzai_);
+        extra_sprs.push_back(spr_wily_fireball_);
+        extra_sprs.push_back(spr_wily_fire_pillar_);
+        extra_sprs.push_back(spr_wily_ball_);
     } else if (room_id == 11) {
         extra_sprs.push_back(spr_kraidgief_walk_);
         extra_sprs.push_back(spr_kraidgief_angry_);
         extra_sprs.push_back(spr_kraidgief_debris_);
+        extra_sprs.push_back(spr_kraidgief_chop_);
+        extra_sprs.push_back(spr_kraidgief_punch_);
+        extra_sprs.push_back(spr_kraidgief_lariet_);
+        extra_sprs.push_back(spr_kraidgief_headbutt_);
+        extra_sprs.push_back(spr_kraidgief_dying_);
+        extra_sprs.push_back(spr_kraidgief_fire_);
+        extra_sprs.push_back(spr_kg_hadouken_);
+        extra_sprs.push_back(spr_blanka_);
+        extra_sprs.push_back(spr_kg_fire_side_);
+        extra_sprs.push_back(spr_kg_fire_down_);
     } else if (room_id == 12) {
         extra_sprs.push_back(spr_dracula_);
+        extra_sprs.push_back(spr_drac_glass_);
+        extra_sprs.push_back(spr_drac_true_form_);
+        extra_sprs.push_back(spr_waddle_death_);
+        extra_sprs.push_back(spr_ectoplasm_);
     } else if (room_id == 13) {
         extra_sprs.push_back(spr_birdo2_);
         extra_sprs.push_back(spr_birdo3_);
+        extra_sprs.push_back(spr_egg_);
+        extra_sprs.push_back(spr_egg_hitbox_);
+        extra_sprs.push_back(spr_laza_);
+        extra_sprs.push_back(spr_fly_guy_);
     } else if (room_id == 14) {
         extra_sprs.push_back(spr_fire_marker_);
     } else if (room_id == 16) {
@@ -205,6 +279,15 @@ bool GameEngine::load_room_by_id(int room_id) {
         extra_sprs.push_back(spr_guy_jump_);
         extra_sprs.push_back(spr_guy_walk_);
         extra_sprs.push_back(spr_guy_shot_);
+        extra_sprs.push_back(spr_guy_die_);
+        extra_sprs.push_back(spr_geye_nuts_);
+        extra_sprs.push_back(spr_geye_pain_);
+        extra_sprs.push_back(spr_geye_splat_);
+        extra_sprs.push_back(spr_guy_tooth_);
+        extra_sprs.push_back(spr_guy_brow_);
+        extra_sprs.push_back(spr_guy_mouth_);
+        extra_sprs.push_back(spr_grenade_);
+        extra_sprs.push_back(spr_wily_fire_pillar_);
     }
     if (!assets_.sync_room_textures(room_asset_, extra_sprs)) {
         return false;
@@ -476,20 +559,31 @@ void GameEngine::reset_room_instances() {
             if (boss_orbs_ & ORB_BIRDO) {
                 inst.exists = false;
             } else {
-                inst.x = 1068.0f;
-                inst.y = 931.0f;
+                // MechaBirdo.gml Create_0: advance 128 frames from (1068, 931)
+                float mx = 1068.0f, my = 931.0f;
+                int mdir = 1;
+                for (int r = 0; r < 128; ++r) {
+                    my += float(mdir);
+                    if (my < 739.0f) mdir = 1;
+                    if (my > 963.0f) mdir = -1;
+                    mx = std::max(620.0f, mx - 0.4f);
+                }
+                inst.x = mx;
+                inst.y = my;
                 inst.xstart = inst.x;
                 inst.ystart = inst.y;
                 inst.xscale = 10.0f;
                 inst.yscale = 10.0f;
-                inst.hp = 15;
-                inst.max_hp = 15;
+                inst.hp = 50; // 30 (P1) + 15 (P2) + 5 (P3)
+                inst.max_hp = 50;
                 inst.phase = 1;
                 inst.sub_state = 1; // 1=fight, 2=falling KO
                 inst.vulnerable = true;
-                inst.timer = 100;
+                inst.timer = 240;
                 inst.alarm[0] = -1;
-                inst.param_i = -1; // vertical dir
+                inst.alarm[1] = 2;
+                inst.alarm[2] = 2;
+                inst.param_i = mdir;
             }
         }
         if (current_room_id_ == 10 && (boss_orbs_ & ORB_BOWSER)) {
@@ -506,15 +600,15 @@ void GameEngine::reset_room_instances() {
                 inst.exists = false;
             } else {
                 inst.x = 672.0f;
-                inst.y = 246.0f;
-                inst.xstart = inst.x;
-                inst.ystart = inst.y;
+                inst.y = -204.0f;
+                inst.xstart = 672.0f;
+                inst.ystart = 208.5f;
                 inst.xscale = -3.0f;
                 inst.yscale = 3.0f;
-                inst.hp = 24;
-                inst.max_hp = 24;
-                inst.phase = 0; // 0=Bowser, 1=fast
-                inst.sub_state = 0; // 0=intro, 1=fight
+                inst.hp = 18;
+                inst.max_hp = 18;
+                inst.phase = 0; // 0=Bowser, 1=Wart, 2=Dr. Wily
+                inst.sub_state = 0; // 0=intro, 1=fight, 2=defeated spin
                 inst.vulnerable = false;
                 inst.timer = 0;
                 inst.hspeed = 0.0f;
@@ -527,8 +621,8 @@ void GameEngine::reset_room_instances() {
             } else {
                 inst.xscale = -1.0f;
                 inst.yscale = 1.0f;
-                inst.hp = 18;
-                inst.max_hp = 18;
+                inst.hp = 49; // 30 (P0) + 15 (P1) + 4 bouncing hits (P2)
+                inst.max_hp = 49;
                 inst.phase = 0;
                 inst.sub_state = 0; // 0=intro, 1=fight
                 inst.vulnerable = false;
@@ -542,8 +636,8 @@ void GameEngine::reset_room_instances() {
             } else {
                 inst.xscale = 40.0f;
                 inst.yscale = 40.0f;
-                inst.hp = 24;
-                inst.max_hp = 24;
+                inst.hp = 66; // 3 phases x 2 eyes x 11 hits
+                inst.max_hp = 66;
                 inst.phase = 0;
                 inst.sub_state = 0; // activated when GuyFirst falls
                 inst.vulnerable = false;
@@ -573,8 +667,8 @@ void GameEngine::reset_room_instances() {
                 }
                 inst.xscale = 3.0f;
                 inst.yscale = 3.0f;
-                inst.hp = 28;
-                inst.max_hp = 28;
+                inst.hp = 50; // 10 -> Devilism 1, 25 -> Devilism 2, 50 -> KO
+                inst.max_hp = 50;
                 inst.phase = 0;
                 inst.sub_state = 0; // activates when player reaches x >= 23000
                 inst.vulnerable = false;
@@ -707,6 +801,13 @@ void GameEngine::reset_room_instances() {
         if (inst.obj_type == OBJ_ASCENT_PLATFORM) {
             inst.flags |= FLAG_PLATFORM;
             inst.active = false;
+        }
+        if (inst.obj_type == OBJ_ASCENT_SPEED_MOD) {
+            // AscentSpeedMod.gml Create_0: image_xscale = 2; image_yscale = 13/32; invisible trigger
+            inst.xscale = 2.0f;
+            inst.yscale = 13.0f / 32.0f;
+            inst.flags &= ~FLAG_VISIBLE;
+            inst.active = true;
         }
         if ((current_room_id_ == 14 || current_room_id_ == 16) &&
             (inst.flags & FLAG_KILLER) && !(inst.flags & FLAG_VISIBLE) && inst.y < 590.0f) {
@@ -841,8 +942,8 @@ void GameEngine::reset_room_instances() {
         kg.warp_room_id = -1;
         kg.exists = true;
         kg.active = true;
-        kg.hp = 25;
-        kg.max_hp = 25;
+        kg.hp = 120;
+        kg.max_hp = 120;
         kg.phase = 0;
         kg.sub_state = 0; // 0=rising intro, 1=roar/fight
         kg.vulnerable = false;
@@ -1210,8 +1311,11 @@ void GameEngine::player_shoot() {
                 bullets_[i].x = player_.x;
                 bullets_[i].y = player_.y - 2.0f;
                 bullets_[i].hspeed = player_.xscale * 16.0f;
+                bullets_[i].vspeed = 0.0f;
                 bullets_[i].alarm0 = 42;
                 bullets_[i].image_index = 0.0f;
+                bullets_[i].valid = 0;
+                bullets_[i].invalid = 0;
                 plat_play_sfx("fire");
                 break;
             }
@@ -2257,6 +2361,7 @@ void GameEngine::step_bullets() {
         BulletEntity& b = bullets_[i];
         if (!b.active) continue;
         b.x += b.hspeed;
+        b.y += b.vspeed;
         b.image_index += 0.5f;
         if (--b.alarm0 <= 0) {
             b.active = false;
@@ -2335,94 +2440,23 @@ void GameEngine::step_bullets() {
                         }
                     }
                 }
-            } else if ((inst.obj_type == OBJ_TYSON || inst.obj_type == OBJ_DRACULA_INTRO ||
-                        inst.obj_type == OBJ_MECHA_BIRDO || inst.obj_type == OBJ_CLOWN_CAR ||
-                        inst.obj_type == OBJ_KRAIDGIEF || inst.obj_type == OBJ_GUY_FIRST ||
-                        inst.obj_type == OBJ_GUY_HEAD || inst.obj_type == OBJ_MOTHER_BRAIN ||
-                        inst.obj_type == OBJ_DRAGON) && inst.vulnerable && inst.sprite_id >= 0) {
+            } else if (inst.obj_type == OBJ_TYSON && inst.vulnerable && inst.sprite_id >= 0) {
                 CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, int(inst.image_index)};
                 if (bodies_collide(assets_, bb, sb)) {
                     b.active = false;
                     inst.hp = std::max(0, inst.hp - 1);
                     plat_play_sfx("tysonhitted");
-                    if (inst.obj_type == OBJ_TYSON) {
-                        inst.vulnerable = false;
-                        inst.sub_state = (inst.hp > 0) ? 2 : 3;
-                        inst.timer = 0;
-                        if (inst.hp <= 0 && spr_tyson_fall_ >= 0) {
-                            inst.sprite_id = spr_tyson_fall_;
-                            inst.image_speed = 0.0f;
-                        }
-                    } else if (inst.obj_type == OBJ_DRACULA_INTRO && inst.hp <= 0) {
-                        inst.exists = false;
-                        on_boss_defeated(ORB_DRACULA, "DRACULA DEFEATED!", 6, true, 2464.0f, 1072.0f);
-                        return;
-                    } else if (inst.obj_type == OBJ_MECHA_BIRDO) {
-                        if (inst.hp <= 5 && inst.phase < 3) {
-                            inst.phase = 3;
-                            if (spr_birdo3_ >= 0) inst.sprite_id = spr_birdo3_;
-                        } else if (inst.hp <= 10 && inst.phase < 2) {
-                            inst.phase = 2;
-                            if (spr_birdo2_ >= 0) inst.sprite_id = spr_birdo2_;
-                        }
-                        if (inst.hp <= 0) {
-                            inst.vulnerable = false;
-                            inst.sub_state = 2; // falling KO
-                            inst.timer = 0;
-                        }
-                    } else if (inst.obj_type == OBJ_CLOWN_CAR) {
-                        if (inst.hp <= 12 && inst.phase == 0) {
-                            inst.phase = 1;
-                        }
-                        if (inst.hp <= 0) {
-                            inst.exists = false;
-                            // GM8.2 ClownCar.gml: with (BowserWall) instance_destroy()
-                            for (size_t bi = 0; bi < instances_.size(); ++bi) {
-                                uint32_t bh = instances_[bi].hex_id;
-                                if (bh == 0x00000FBBu || bh == 0x00388ECFu ||
-                                    bh == 0x0017766Eu || bh == 0x00395DB6u ||
-                                    bh == 0x00226B37u) {
-                                    instances_[bi].exists = false;
-                                }
-                            }
-                            on_boss_defeated(ORB_BOWSER, "BOWSER DEFEATED!", 10, true, 832.0f, 496.0f);
-                            return;
-                        }
-                    } else if (inst.obj_type == OBJ_KRAIDGIEF && inst.hp <= 0) {
-                        inst.exists = false;
-                        on_boss_defeated(ORB_KRAIDGIEF, "KRAIDGIEF DEFEATED!", 1, true, 32.0f, 400.0f);
-                        return;
-                    } else if (inst.obj_type == OBJ_GUY_FIRST && inst.hp <= 0) {
-                        inst.exists = false;
-                        player_.y += 608.0f;
-                        player_.yprevious += 608.0f;
-                        for (size_t gi = 0; gi < instances_.size(); ++gi) {
-                            if (instances_[gi].obj_type == OBJ_GUY_HEAD) {
-                                instances_[gi].sub_state = 1;
-                                instances_[gi].vulnerable = true;
-                                instances_[gi].timer = 0;
-                            }
-                        }
-                        banner_text_ = "PHASE 2: THE GUY!";
-                        banner_timer_ = 120;
-                    } else if (inst.obj_type == OBJ_GUY_HEAD && inst.hp <= 0) {
-                        inst.exists = false;
-                        inst.vulnerable = false;
-                        on_boss_defeated(ORB_GUY, "YOU ARE THE GUY!", 20, true, 400.0f, 304.0f);
-                        return;
-                    } else if (inst.obj_type == OBJ_MOTHER_BRAIN && inst.hp <= 0) {
-                        inst.exists = false;
-                        inst.vulnerable = false;
-                        on_boss_defeated(ORB_MOTHER, "MOTHER BRAIN DEFEATED!", 6, true, 928.0f, 3600.0f);
-                        return;
-                    } else if (inst.obj_type == OBJ_DRAGON && inst.hp <= 0) {
-                        inst.exists = false;
-                        inst.vulnerable = false;
-                        on_boss_defeated(ORB_DRAGON, "MECHA DRAGON DEFEATED!", 14, false, 0.0f, 0.0f);
-                        return;
+                    inst.vulnerable = false;
+                    inst.sub_state = (inst.hp > 0) ? 2 : 3;
+                    inst.timer = 0;
+                    if (inst.hp <= 0 && spr_tyson_fall_ >= 0) {
+                        inst.sprite_id = spr_tyson_fall_;
+                        inst.image_speed = 0.0f;
                     }
                     break;
                 }
+            } else if (handle_bullet_vs_boss(b, inst)) {
+                if (!b.active) break;
             } else if (inst.obj_type == OBJ_SHOOTY_BARRIER && inst.sprite_id >= 0) {
                 CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, inst.sprite_id, 0};
                 if (bodies_collide(assets_, bb, sb)) {
@@ -2470,8 +2504,27 @@ void GameEngine::step_enemy_bullets() {
     for (int i = 0; i < MAX_ENEMY_BULLETS; ++i) {
         EnemyBullet& b = enemy_bullets_[i];
         if (!b.active) continue;
+        ++b.timer;
+        if (b.kind == 1 && player_.alive) {
+            // DracHomingApple (speed = 2.5, life = 400)
+            float dx = player_.x - b.x;
+            float dy = player_.y - b.y;
+            float d = std::sqrt(dx * dx + dy * dy);
+            if (d > 1.0f) {
+                b.hspeed = dx / d * 2.5f;
+                b.vspeed = dy / d * 2.5f;
+            }
+            if (b.timer >= 400) { b.active = false; continue; }
+        } else if (b.kind == 2) {
+            // DracOrbiter cosine wave
+            float base_y = std::fabs(b.aux);
+            float ver = (b.aux >= 0.0f) ? 1.0f : -1.0f;
+            b.y = base_y + 100.0f * std::cos(1.5707963f + float(b.timer) * 0.07f) * ver;
+        } else if (b.kind == 3) {
+            b.angle += 22.5f;
+        }
         b.x += b.hspeed;
-        b.y += b.vspeed;
+        if (b.kind != 2) b.y += b.vspeed;
         b.image_index += 0.25f;
         if (b.x < cam_x_ - 128.0f || b.x > cam_x_ + VIRTUAL_W + 128.0f ||
             b.y < cam_y_ - 128.0f || b.y > cam_y_ + VIRTUAL_H + 128.0f) {
@@ -2479,7 +2532,9 @@ void GameEngine::step_enemy_bullets() {
             continue;
         }
         if (player_.alive && b.sprite_id >= 0) {
-            CollBody bb = {b.x, b.y, 1.0f, 1.0f, b.sprite_id, int(b.image_index)};
+            float xs = (b.xscale != 0.0f) ? b.xscale : 1.0f;
+            float ys = (b.yscale != 0.0f) ? b.yscale : 1.0f;
+            CollBody bb = {b.x, b.y, xs, ys, b.sprite_id, int(b.image_index)};
             if (bodies_collide(assets_, pb, bb)) {
                 // Non-aggressive SnifitBullet (rGuy1 S(0,2)): bounce Kid up (SnifitBullet.gml)
                 if (current_room_id_ == 0 && b.sprite_id == spr_snifit_bullet_ &&
@@ -3251,306 +3306,30 @@ void GameEngine::step_instances() {
             }
         }
 
-        // Boss #2: Dracula (rDraculaBoss)
+        // Phase 1 GM8.2 Boss Parity (src/core/bosses.cpp)
         if (inst.obj_type == OBJ_DRACULA_INTRO) {
-            auto spawn_eb = [&](float ex, float ey, float vx, float vy, int sid) {
-                if (sid < 0) return;
-                for (int bi = 0; bi < MAX_ENEMY_BULLETS; ++bi) {
-                    if (!enemy_bullets_[bi].active) {
-                        enemy_bullets_[bi].active = true;
-                        enemy_bullets_[bi].x = ex;
-                        enemy_bullets_[bi].y = ey;
-                        enemy_bullets_[bi].hspeed = vx;
-                        enemy_bullets_[bi].vspeed = vy;
-                        enemy_bullets_[bi].angle = 0.0f;
-                        enemy_bullets_[bi].sprite_id = sid;
-                        enemy_bullets_[bi].image_index = 0.0f;
-                        break;
-                    }
-                }
-            };
-            if (inst.sub_state == 0) {
-                if (++inst.timer >= 50 || (pressed_ & BTN_SKIP)) {
-                    inst.sub_state = 1;
-                    inst.timer = 90;
-                    if (spr_dracula_ >= 0) inst.sprite_id = spr_dracula_;
-                    inst.xscale = 3.0f;
-                    inst.yscale = 3.0f;
-                    inst.y = 543.0f;
-                    inst.image_speed = 0.0f;
-                    inst.image_index = 0.0f;
-                }
-            } else if (inst.sub_state == 1 && player_.alive) {
-                static const float drac_cols[7] = {112.0f, 208.0f, 304.0f, 400.0f, 496.0f, 592.0f, 688.0f};
-                if (inst.timer == 100) {
-                    inst.x = drac_cols[next_rng() % 7];
-                    inst.xscale = (player_.x < inst.x) ? -3.0f : 3.0f;
-                    inst.flags |= FLAG_VISIBLE;
-                    inst.vulnerable = true;
-                } else if (inst.timer == 145) {
-                    inst.image_speed = 0.2f;
-                } else if (inst.timer == 175) {
-                    inst.image_speed = 0.0f;
-                    float dir = (inst.xscale >= 0.0f) ? 1.0f : -1.0f;
-                    uint32_t choice = next_rng() % 3;
-                    if (choice == 0) {
-                        // Horizontal apple volley (DracHorizApple)
-                        spawn_eb(inst.x, inst.y - 10.0f,  3.75f * dir, 0.0f, spr_cherry_);
-                        spawn_eb(inst.x, inst.y - 42.0f,  3.75f * dir, 0.0f, spr_cherry_);
-                        spawn_eb(inst.x, inst.y - 110.0f, 5.0f * dir,  0.0f, spr_cherry_);
-                        spawn_eb(inst.x, inst.y - 142.0f, 5.0f * dir,  0.0f, spr_cherry_);
-                        spawn_eb(inst.x, inst.y - 200.0f, 6.25f * dir, 0.0f, spr_cherry_);
-                    } else if (choice == 1) {
-                        // Falling fireball rain across arena columns
-                        int fsid = (spr_fireball_ >= 0) ? spr_fireball_ : spr_cherry_;
-                        for (int c = 0; c < 7; ++c) {
-                            spawn_eb(drac_cols[c], 16.0f, 0.0f, 4.5f, fsid);
-                        }
-                    } else {
-                        // Aimed 3-way apple fan toward Kid
-                        float base = std::atan2(player_.y - (inst.y - 115.0f), player_.x - inst.x);
-                        for (int fi = -1; fi <= 1; ++fi) {
-                            float a = base + float(fi) * 0.25f;
-                            spawn_eb(inst.x, inst.y - 115.0f, std::cos(a) * 5.0f, std::sin(a) * 5.0f, spr_cherry_);
-                        }
-                    }
-                } else if (inst.timer >= 260) {
-                    inst.flags &= ~FLAG_VISIBLE;
-                    inst.vulnerable = false;
-                    inst.image_index = 0.0f;
-                    inst.timer = 40;
-                }
-                ++inst.timer;
-            }
-        }
-
-        // Shared enemy bullet spawner for bosses #3-#6
-        auto spawn_boss_eb = [&](float ex, float ey, float vx, float vy, int sid) {
-            if (sid < 0) return;
-            for (int bi = 0; bi < MAX_ENEMY_BULLETS; ++bi) {
-                if (!enemy_bullets_[bi].active) {
-                    enemy_bullets_[bi].active = true;
-                    enemy_bullets_[bi].x = ex;
-                    enemy_bullets_[bi].y = ey;
-                    enemy_bullets_[bi].hspeed = vx;
-                    enemy_bullets_[bi].vspeed = vy;
-                    enemy_bullets_[bi].angle = 0.0f;
-                    enemy_bullets_[bi].sprite_id = sid;
-                    enemy_bullets_[bi].image_index = 0.0f;
-                    break;
-                }
-            }
-        };
-
-        // Boss #3: Mecha Birdo (rMechaBirdoBoss)
-        if (inst.obj_type == OBJ_MECHA_BIRDO) {
-            if (inst.sub_state == 1 && player_.alive) {
-                // Slow march left + vertical oscillation scaled by phase
-                if (inst.x > 620.0f) inst.x -= 0.4f;
-                inst.y += float(inst.param_i) * float(inst.phase);
-                if (inst.y < 739.0f) inst.param_i = 1;
-                if (inst.y > 963.0f) inst.param_i = -1;
-
-                if (--inst.timer <= 0) {
-                    float bx = inst.x - 235.0f;
-                    float by = inst.y - 447.0f;
-                    int esid = (spr_snifit_bullet_ >= 0) ? spr_snifit_bullet_ : spr_cherry_;
-                    float espeed = (inst.phase >= 2) ? 6.0f : 4.5f;
-                    spawn_boss_eb(bx, by, -espeed, 0.0f, esid);
-                    if (inst.phase >= 2) {
-                        int fsid = (spr_fireball_ >= 0) ? spr_fireball_ : spr_cherry_;
-                        spawn_boss_eb(bx, by - 40.0f, -6.5f, 0.5f, fsid);
-                    }
-                    if (inst.phase >= 3) {
-                        float a = std::atan2(player_.y - by, player_.x - bx);
-                        spawn_boss_eb(bx, by, std::cos(a) * 5.2f, std::sin(a) * 5.2f, spr_cherry_);
-                    }
-                    inst.timer = (inst.phase == 1) ? 140 : (inst.phase == 2 ? 105 : 80);
-                }
-            } else if (inst.sub_state == 2) {
-                inst.y += 4.0f;
-                if (inst.y > 1300.0f) {
-                    inst.exists = false;
-                    on_boss_defeated(ORB_BIRDO, "MECHA BIRDO DEFEATED!", 6, true, 32.0f, 976.0f);
-                    return;
-                }
-            }
-        }
-
-        // Boss #4: Bowser / Clown Car (rBowserBoss)
-        if (inst.obj_type == OBJ_CLOWN_CAR) {
-            if (inst.sub_state == 0) {
-                if (++inst.timer >= 50 || (pressed_ & BTN_SKIP)) {
-                    inst.sub_state = 1;
-                    inst.vulnerable = true;
-                    inst.timer = 0;
-                    inst.hspeed = -3.2f;
-                    inst.vspeed = 2.0f;
-                }
-            } else if (inst.sub_state == 1 && !player_.alive) {
-                inst.hspeed = 0.0f;
-                inst.vspeed = 0.0f;
-            } else if (inst.sub_state == 1 && player_.alive) {
-                // Base 1.0x hspeed/vspeed already integrated above; add extra delta for phase 2
-                if (inst.phase == 1) {
-                    inst.x += inst.hspeed * 0.45f;
-                    inst.y += inst.vspeed * 0.45f;
-                }
-                if (inst.x < 120.0f) { inst.x = 120.0f; inst.hspeed = std::fabs(inst.hspeed); inst.xscale = 3.0f; }
-                if (inst.x > 680.0f) { inst.x = 680.0f; inst.hspeed = -std::fabs(inst.hspeed); inst.xscale = -3.0f; }
-                if (inst.y < 140.0f) { inst.y = 140.0f; inst.vspeed = std::fabs(inst.vspeed); }
-                if (inst.y > 460.0f) { inst.y = 460.0f; inst.vspeed = -std::fabs(inst.vspeed); }
-
-                int cadence = (inst.phase == 1) ? 65 : 95;
-                if (++inst.timer % cadence == 0) {
-                    int fsid = (spr_bowser_fire_ >= 0) ? spr_bowser_fire_ : ((spr_fireball_ >= 0) ? spr_fireball_ : spr_cherry_);
-                    float base = std::atan2(player_.y - (inst.y - 60.0f), player_.x - inst.x);
-                    spawn_boss_eb(inst.x, inst.y - 60.0f, std::cos(base) * 4.8f, std::sin(base) * 4.8f, fsid);
-                    if (inst.phase == 1) {
-                        spawn_boss_eb(inst.x, inst.y - 60.0f, std::cos(base - 0.28f) * 4.4f, std::sin(base - 0.28f) * 4.4f, fsid);
-                        spawn_boss_eb(inst.x, inst.y - 60.0f, std::cos(base + 0.28f) * 4.4f, std::sin(base + 0.28f) * 4.4f, fsid);
-                    }
-                }
-            }
-        }
-
-        // Boss #5: Kraidgief (rKraidgiefBoss)
-        if (inst.obj_type == OBJ_KRAIDGIEF) {
-            if (inst.sub_state == 0) {
-                // Non-lethal during rising intro from pit (y=896) to arena height (y=384)
-                inst.flags &= ~FLAG_KILLER;
-                inst.y -= 6.0f;
-                if (inst.y <= 384.0f || (pressed_ & BTN_SKIP)) {
-                    inst.y = 384.0f;
-                    inst.sub_state = 1;
-                    inst.vulnerable = true;
-                    inst.flags |= FLAG_KILLER;
-                    inst.timer = 0;
-                    inst.hspeed = 2.0f;
-                }
-            } else if (inst.sub_state == 1 && !player_.alive) {
-                inst.hspeed = 0.0f;
-            } else if (inst.sub_state == 1 && player_.alive) {
-                // Keep xscale=+5.5f so the 830px hitbox stays inside the spike pit [96..1472]
-                // and clear of Kid's safe left ledge (x=0..96)
-                inst.xscale = 5.5f;
-                if (inst.x < 180.0f) { inst.x = 180.0f; inst.hspeed = 2.0f; }
-                if (inst.x > 580.0f) { inst.x = 580.0f; inst.hspeed = -2.0f; }
-
-                if (++inst.timer % 85 == 0) {
-                    int dsid = (spr_kraidgief_debris_ >= 0) ? spr_kraidgief_debris_ : spr_cherry_;
-                    float ox = inst.x + 140.0f;
-                    float oy = inst.y + 270.0f;
-                    float dir = (player_.x >= ox) ? 1.0f : -1.0f;
-                    spawn_boss_eb(ox, oy, dir * 5.0f, 0.0f, dsid);
-                    spawn_boss_eb(ox, oy, dir * 4.2f, -1.6f, dsid);
-                }
-            }
-        }
-
-        // Boss #6a: The Guy - Phase 1 (GuyFirst, upper arena y=0..608)
-        if (inst.obj_type == OBJ_GUY_FIRST) {
-            if (inst.sub_state == 0) {
-                if (++inst.timer >= 50 || (pressed_ & BTN_SKIP)) {
-                    inst.sub_state = 1;
-                    inst.vulnerable = true;
-                    inst.timer = 0;
-                    // Match GuyFirst.gml: after intro, jump down from right pillar (724,447) to floor (y=576)
-                    inst.x = 650.0f;
-                    inst.y = 576.0f;
-                    inst.hspeed = -4.0f;
-                    inst.xscale = -1.0f;
-                    if (spr_guy_walk_ >= 0) inst.sprite_id = spr_guy_walk_;
-                }
-            } else if (inst.sub_state == 1 && !player_.alive) {
-                inst.hspeed = 0.0f;
-            } else if (inst.sub_state == 1 && player_.alive) {
-                // sprGuyWalk is 100px wide (origin_x=50); match GuyFirst.gml bbox_left<=91 / bbox_right>=708
-                if (inst.x < 146.0f) { inst.x = 146.0f; inst.hspeed = 4.0f; inst.xscale = 1.0f; }
-                if (inst.x > 654.0f) { inst.x = 654.0f; inst.hspeed = -4.0f; inst.xscale = -1.0f; }
-                if (++inst.timer % 70 == 0) {
-                    int gsid = (spr_guy_shot_ >= 0) ? spr_guy_shot_ : spr_cherry_;
-                    float base = std::atan2(player_.y - (inst.y - 32.0f), player_.x - inst.x);
-                    spawn_boss_eb(inst.x, inst.y - 32.0f, std::cos(base) * 5.5f, std::sin(base) * 5.5f, gsid);
-                }
-            }
-        }
-
-        // Boss #6b: The Guy - Phase 2 (GuyHead, lower arena y=608..1216)
-        if (inst.obj_type == OBJ_GUY_HEAD) {
-            if (inst.sub_state == 1 && player_.alive) {
-                if (++inst.timer % 85 == 0) {
-                    int gsid = (spr_guy_shot_ >= 0) ? spr_guy_shot_ : spr_cherry_;
-                    float base = std::atan2(player_.y - (inst.y + 40.0f), player_.x - inst.x);
-                    for (int fi = -1; fi <= 1; ++fi) {
-                        float a = base + float(fi) * 0.24f;
-                        spawn_boss_eb(inst.x, inst.y + 40.0f, std::cos(a) * 5.2f, std::sin(a) * 5.2f, gsid);
-                    }
-                }
-            }
-        }
-
-        // Boss #7: Mother Brain (rMetroid, x=0..1600, y=1216..1824)
-        if (inst.obj_type == OBJ_MOTHER_BRAIN && current_room_id_ == 5) {
-            if (inst.sub_state == 0 && player_.alive) {
-                if (player_.x < 800.0f && player_.y >= 1216.0f && player_.y < 1824.0f) {
-                    inst.sub_state = 1;
-                    inst.vulnerable = true;
-                    inst.timer = 0;
-                }
-            } else if (inst.sub_state == 1 && player_.alive) {
-                if (++inst.timer % 70 == 0) {
-                    int msid = (spr_fireball_ >= 0) ? spr_fireball_ : spr_cherry_;
-                    float ox = inst.x + 64.0f;
-                    float oy = inst.y + 48.0f;
-                    float base = std::atan2(player_.y - oy, player_.x - ox);
-                    spawn_boss_eb(ox, oy, std::cos(base) * 4.6f, std::sin(base) * 4.6f, msid);
-                    if (inst.hp <= 18) {
-                        spawn_boss_eb(ox, oy, std::cos(base - 0.25f) * 4.2f, std::sin(base - 0.25f) * 4.2f, spr_cherry_);
-                        spawn_boss_eb(ox, oy, std::cos(base + 0.25f) * 4.2f, std::sin(base + 0.25f) * 4.2f, spr_cherry_);
-                    }
-                }
-            }
-        }
-
-        // Boss #8: Mecha Dragon (rGuyRoad, x >= 23000)
-        if (inst.obj_type == OBJ_DRAGON) {
-            if (inst.sub_state == 0 && player_.alive) {
-                if (player_.x >= 23000.0f) {
-                    inst.sub_state = 1;
-                    inst.flags &= ~FLAG_KILLER;
-                    inst.timer = 0;
-                }
-            } else if (inst.sub_state == 1) {
-                // Swoop down to y=128
-                inst.y += 8.0f;
-                if (inst.y >= 128.0f) {
-                    inst.y = 128.0f;
-                    inst.sub_state = 2;
-                    inst.vulnerable = true;
-                    inst.flags |= FLAG_KILLER;
-                    inst.hspeed = 2.5f;
-                    inst.timer = 0;
-                }
-            } else if (inst.sub_state == 2 && !player_.alive) {
-                inst.hspeed = 0.0f;
-            } else if (inst.sub_state == 2 && player_.alive) {
-                inst.y = 110.0f + std::sin(float(inst.timer) * 0.05f) * 28.0f;
-                float min_x = boss_rush_mode_ ? 24480.0f : 23200.0f;
-                float max_x = boss_rush_mode_ ? 24680.0f : 26100.0f;
-                if (inst.x < min_x) { inst.x = min_x; inst.hspeed = 2.5f; inst.xscale = 3.0f; }
-                if (inst.x > max_x) { inst.x = max_x; inst.hspeed = -2.5f; inst.xscale = -3.0f; }
-                if (++inst.timer % 60 == 30) {
-                    int dsid = (spr_dragon_fire_ >= 0) ? spr_dragon_fire_ : ((spr_fireball_ >= 0) ? spr_fireball_ : spr_cherry_);
-                    float ox = inst.x + ((inst.xscale >= 0.0f) ? 60.0f : -60.0f);
-                    float oy = inst.y + 40.0f;
-                    float base = std::atan2(player_.y - oy, player_.x - ox);
-                    for (int fi = -1; fi <= 1; ++fi) {
-                        float a = base + float(fi) * 0.22f;
-                        spawn_boss_eb(ox, oy, std::cos(a) * 5.0f, std::sin(a) * 5.0f, dsid);
-                    }
-                }
-            }
+            step_boss_dracula(inst);
+            if (room_changed_) return;
+        } else if (inst.obj_type == OBJ_MECHA_BIRDO) {
+            step_boss_birdo(inst);
+            if (room_changed_) return;
+        } else if (inst.obj_type == OBJ_CLOWN_CAR) {
+            step_boss_clown_car(inst);
+            if (room_changed_) return;
+        } else if (inst.obj_type == OBJ_KRAIDGIEF) {
+            step_boss_kraidgief(inst);
+            if (room_changed_) return;
+        } else if (inst.obj_type == OBJ_GUY_FIRST || inst.obj_type == OBJ_GUY_HEAD) {
+            step_boss_guy(inst);
+            if (room_changed_) return;
+        } else if (inst.obj_type == OBJ_MOTHER_BRAIN) {
+            step_boss_mother_brain(inst);
+            if (room_changed_) return;
+        } else if (inst.obj_type == OBJ_DRAGON) {
+            step_boss_dragon(inst);
+            if (room_changed_) return;
+        } else if (inst.obj_type >= OBJ_BOWSER_BOMB && inst.obj_type <= OBJ_GUY_FIRE_PILLAR) {
+            step_boss_subobject(inst);
         }
 
         // DeliciousFruit destroys when leaving room
@@ -3620,6 +3399,30 @@ void GameEngine::step_instances() {
             if (inst.active && inst.y <= -64.0f) {
                 inst.y = -64.0f;
                 inst.vspeed = 0.0f;
+            }
+        }
+
+        // AscentSpeedMod.gml: touching it speeds up AscentPlatform by vspeed -= 1 and destroys self
+        if (inst.obj_type == OBJ_ASCENT_SPEED_MOD && player_.alive) {
+            int msid = (inst.mask_id >= 0) ? inst.mask_id : inst.sprite_id;
+            CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
+            bool hit = false;
+            if (msid >= 0) {
+                CollBody mb = {inst.x, inst.y, inst.xscale, inst.yscale, msid, 0};
+                hit = bodies_collide(assets_, pb, mb);
+            } else {
+                // Fallback bbox (32*2 x 32*(13/32) = 64 x 13)
+                hit = (player_.x + 6.0f >= inst.x && player_.x - 6.0f <= inst.x + 64.0f &&
+                       player_.y + 9.0f >= inst.y && player_.y - 12.0f <= inst.y + 13.0f);
+            }
+            if (hit) {
+                for (size_t k = 0; k < instances_.size(); ++k) {
+                    if (instances_[k].exists && instances_[k].obj_type == OBJ_ASCENT_PLATFORM && instances_[k].active) {
+                        instances_[k].vspeed -= 1.0f;
+                    }
+                }
+                destroy_instance(inst);
+                continue;
             }
         }
 
@@ -3923,8 +3726,8 @@ void GameEngine::step_instances() {
                     float ang = std::atan2(player_.y - inst.y, player_.x - inst.x);
                     static const float spds[4] = {3.75f, 6.25f, 8.75f, 10.625f};
                     for (int si = 0; si < 4; ++si) {
-                        spawn_boss_eb(inst.x + 16.0f, inst.y + 10.0f,
-                                      std::cos(ang) * spds[si], std::sin(ang) * spds[si], spr_cherry_);
+                        spawn_boss_eb_ex(inst.x + 16.0f, inst.y + 10.0f,
+                                         std::cos(ang) * spds[si], std::sin(ang) * spds[si], spr_cherry_);
                     }
                 }
             }
@@ -3939,7 +3742,7 @@ void GameEngine::step_instances() {
                 float ang = std::atan2(player_.y - inst.y, player_.x - inst.x);
                 static const float spds[4] = {3.75f, 6.25f, 8.75f, 10.625f};
                 for (int si = 0; si < 4; ++si) {
-                    spawn_boss_eb(inst.x, inst.y, std::cos(ang) * spds[si], std::sin(ang) * spds[si], spr_cherry_);
+                    spawn_boss_eb_ex(inst.x, inst.y, std::cos(ang) * spds[si], std::sin(ang) * spds[si], spr_cherry_);
                 }
             }
         }
@@ -4584,9 +4387,13 @@ void GameEngine::render() {
             draw_sprite_at(p.sprite_id, p.frame_idx, p.x, p.y, 1.0f, 1.0f);
         } else if (item.kind == 5) {
             const EnemyBullet& eb = enemy_bullets_[item.index];
-            draw_sprite_at(eb.sprite_id, int(eb.image_index), eb.x, eb.y, 1.0f, 1.0f);
+            float xs = (eb.xscale != 0.0f) ? eb.xscale : 1.0f;
+            float ys = (eb.yscale != 0.0f) ? eb.yscale : 1.0f;
+            draw_sprite_at(eb.sprite_id, int(eb.image_index), eb.x, eb.y, xs, ys);
         }
     }
+
+    render_boss_overlays();
 
     // MoonBigFall (rGuy1 S(5,2)) visual
     if (current_room_id_ == 0 && moon_fall_.active) {
@@ -4633,7 +4440,7 @@ void GameEngine::render() {
             } else if (b.obj_type == OBJ_MECHA_BIRDO) {
                 bname = "MECHA BIRDO";
             } else if (b.obj_type == OBJ_CLOWN_CAR) {
-                bname = (b.phase == 1) ? "BOWSER (PHASE 2)" : "BOWSER";
+                bname = (b.phase == 2) ? "DR. WILY" : ((b.phase == 1) ? "WART" : "BOWSER");
             } else if (b.obj_type == OBJ_KRAIDGIEF) {
                 bname = "KRAIDGIEF";
             } else if (b.obj_type == OBJ_GUY_FIRST) {
