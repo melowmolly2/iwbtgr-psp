@@ -16,25 +16,40 @@ namespace iwbtgr {
 enum GameState {
     STATE_TITLE = 0,
     STATE_PLAYING = 1,
-    STATE_PAUSED = 2
+    STATE_PAUSED = 2,
+    STATE_FILES = 3
 };
 
 struct SaveData {
     uint32_t magic;       // 'IWBS'
     uint32_t version;     // 3
-    int32_t diff;         // 0=Medium, 1=Hard, 2=Very Hard
+    int32_t diff;         // 0=Medium, 1=Hard, 2=Very Hard, 3=Impossible
     int32_t deaths;
     uint32_t ticks;
     float px;
     float py;
     uint8_t valid;
-    uint8_t pad0;
+    uint8_t cleared;      // 1 if The Guy was defeated on this slot
     int16_t room_id;
     uint16_t boss_orbs;
     uint16_t pad1;
 };
 
 static_assert(sizeof(SaveData) == 36, "SaveData size mismatch");
+
+struct GlobalProfile {
+    uint32_t magic;       // 'IWBP'
+    uint32_t version;     // 1
+    uint8_t secrets_mask; // bits 0..5 = secret1..secret6
+    uint8_t game_cleared; // 1 if player beat the game
+    uint8_t bgm_vol;      // 0..100
+    uint8_t sfx_vol;      // 0..100
+    uint8_t display_mode; // 0=Letterbox, 1=Stretch
+    uint8_t pad[3];
+    uint32_t reserved[2];
+};
+
+static_assert(sizeof(GlobalProfile) == 24, "GlobalProfile size mismatch");
 
 struct RuntimeInstance {
     uint32_t hex_id;
@@ -217,6 +232,14 @@ public:
     RuntimeInstance* find_instance_by_hex_mut(uint32_t hex_id);
     const std::vector<RuntimeInstance>& instances() const { return instances_; }
     bool has_save() const { return save_.valid != 0; }
+    int active_save_slot() const { return active_save_slot_; }
+    const SaveData& slot_save(int slot) const {
+        return save_slots_[(slot < 0) ? 0 : ((slot > 2) ? 2 : slot)];
+    }
+    void select_save_slot(int slot);
+    void delete_save_slot(int slot);
+    uint8_t secrets_mask() const { return profile_.secrets_mask; }
+    void set_secrets_mask_for_test(uint8_t mask) { profile_.secrets_mask = uint8_t(mask & 0x3Fu); }
     bool game_over_active() const { return game_over_active_; }
     int diff() const { return diff_; }
     int current_room_id() const { return current_room_id_; }
@@ -262,6 +285,7 @@ private:
     void spawn_player(float x, float y);
     void update_camera();
     void step_title();
+    void step_files();
     void step_paused();
     void step_playing();
     void step_player();
@@ -303,8 +327,12 @@ private:
     void player_shoot();
     void kill_player();
     void save_game(float sx, float sy);
+    std::string save_slot_path(int slot) const;
+    void load_all_save_slots();
     void load_save_file();
     void write_save_file();
+    void load_profile_file();
+    void save_profile_file();
     void emit_blood_burst(int count, float bx, float by, float base_vx, float base_vy);
     void spawn_gib(int spr_id, float gx, float gy, float base_vx, float base_vy);
 
@@ -312,7 +340,9 @@ private:
     uint32_t next_rng();
 
     std::string assets_root_;
+    std::string save_dir_;
     std::string save_path_;
+    std::string settings_path_;
     AssetManager assets_;
     RoomAsset room_asset_;
     int current_room_id_ = 0;
@@ -413,12 +443,17 @@ private:
 
     GameState state_ = STATE_TITLE;
     DisplayMode display_mode_ = DISPLAY_LETTERBOX;
-    int diff_ = 0; // 0=Medium, 1=Hard, 2=Very Hard
+    int diff_ = 0; // 0=Medium, 1=Hard, 2=Very Hard, 3=Impossible
     uint16_t boss_orbs_ = 0;
     bool boss_rush_mode_ = false;
     bool session_has_save_ = false;
     bool room_changed_ = false;
     int title_cursor_ = 0;
+    int files_slot_cursor_ = 0;
+    int files_sub_mode_ = 0;   // 0=browse slots, 1=slot actions, 2=delete confirm
+    int files_action_cursor_ = 0;
+    int files_diff_cursor_ = 0; // 0..3
+    int files_confirm_del_ = 0; // 0=NO, 1=YES
     int pause_cursor_ = 0;
     bool show_debug_ = false;
 
@@ -455,6 +490,9 @@ private:
     int error_trap_timer_ = 0;
 
     SaveData save_;
+    SaveData save_slots_[3];
+    int active_save_slot_ = 0;
+    GlobalProfile profile_;
     BossRushBot bot_;
     TasRunner tas_;
     bool bot_enabled_ = false;

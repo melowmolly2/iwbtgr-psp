@@ -551,6 +551,64 @@ static int run_headless_test(const std::string& assets_root) {
     engine.set_boss_orbs_for_test(0);
     std::printf("PASS: rGuyRoad dragon-orb trigger warped to rGuyFortress1 (room 14)\n");
 
+    // Phase 3: verify 3 save slots, Impossible difficulty (diff=3), and secret item + trophy unlocks
+    engine.set_secrets_mask_for_test(0);
+    engine.change_room(0, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    int secrets_before = count_obj(OBJ_SECRET_ITEM);
+    int trophies_before = count_obj(OBJ_SECRET_TROPHY);
+    if (secrets_before != 1 || trophies_before != 0) {
+        std::fprintf(stderr, "FAIL: rGuy1 secrets/trophies mismatch before unlock (secrets=%d trophies=%d)\n",
+                     secrets_before, trophies_before);
+        return 1;
+    }
+    // Touch secret1 at (390, 490) in rGuy1
+    engine.set_player_pos_for_test(390.0f, 490.0f);
+    engine.step(0);
+    if ((engine.secrets_mask() & 1u) == 0 || count_obj(OBJ_SECRET_ITEM) != 0) {
+        std::fprintf(stderr, "FAIL: secret1 did not unlock on touch (mask=0x%02x)\n",
+                     unsigned(engine.secrets_mask()));
+        return 1;
+    }
+    // Reload rGuy1: secret1 stays gone, secret1trophy now appears
+    engine.change_room(1, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    engine.change_room(0, false, 0.0f, false, 0.0f, 0.0f, 0.0f, true);
+    if (count_obj(OBJ_SECRET_ITEM) != 0 || count_obj(OBJ_SECRET_TROPHY) != 1) {
+        std::fprintf(stderr, "FAIL: secret1trophy did not appear after secret1 unlock (secrets=%d trophies=%d)\n",
+                     count_obj(OBJ_SECRET_ITEM), count_obj(OBJ_SECRET_TROPHY));
+        return 1;
+    }
+    engine.set_secrets_mask_for_test(0);
+    std::printf("PASS: secret1 collection & secret1trophy unlock verified\n");
+
+    // Verify Impossible mode (diff=3) removes all save points in rGuy1
+    engine.start_new_game(3);
+    int total_saves = count_obj(OBJ_SAVE_MEDIUM) + count_obj(OBJ_SAVE_HARD) + count_obj(OBJ_SAVE_VERY_HARD);
+    if (engine.diff() != 3 || total_saves != 0) {
+        std::fprintf(stderr, "FAIL: Impossible mode (diff=3) should have 0 save points (diff=%d saves=%d)\n",
+                     engine.diff(), total_saves);
+        return 1;
+    }
+    std::printf("PASS: Impossible mode (diff=3) removes all save points\n");
+
+    // Verify 3 save slots independence (slot 1 save + delete without touching slot 0)
+    engine.select_save_slot(1);
+    engine.start_new_game(1);
+    engine.set_player_pos_for_test(2464.0f, 1260.0f);
+    engine.step(0);
+    engine.step(BTN_SHOOT);
+    if (!engine.slot_save(1).valid || engine.slot_save(1).diff != 1) {
+        std::fprintf(stderr, "FAIL: save slot 2 did not persist save (valid=%d diff=%d)\n",
+                     int(engine.slot_save(1).valid), int(engine.slot_save(1).diff));
+        return 1;
+    }
+    engine.delete_save_slot(1);
+    if (engine.slot_save(1).valid) {
+        std::fprintf(stderr, "FAIL: delete_save_slot(1) did not clear slot 2\n");
+        return 1;
+    }
+    engine.select_save_slot(0);
+    std::printf("PASS: 3-slot save & delete verified\n");
+
     float peak_mb = float(engine.assets().peak_tex_ram_bytes()) / (1024.0f * 1024.0f);
     std::printf("PASS: Peak streamed texture RAM across all 22 rooms = %.2f MB (PSP-1000 friendly: %s)\n",
                 peak_mb, (peak_mb < 16.0f) ? "YES" : "NO");
@@ -559,14 +617,22 @@ static int run_headless_test(const std::string& assets_root) {
         return 1;
     }
 
-    // Verify title screen renders cleanly too
+    // Verify title screen & 3-slot file select screen render cleanly
     engine.shutdown();
     if (!engine.init(assets_root, /*skip_title=*/false)) return 1;
     engine.render();
     plat_save_screenshot("screenshot_title.bmp");
+    engine.step(BTN_JUMP); // Enter STATE_FILES
+    if (engine.state() != STATE_FILES) {
+        std::fprintf(stderr, "FAIL: pressing JUMP on title did not enter STATE_FILES (state=%d)\n",
+                     int(engine.state()));
+        return 1;
+    }
+    engine.render();
+    plat_save_screenshot("screenshot_files.bmp");
     engine.shutdown();
 
-    std::printf("=== ALL MILESTONE 5 & 6 CHECKS PASSED ===\n");
+    std::printf("=== ALL MILESTONE 5, 6 & PHASE 3 CHECKS PASSED ===\n");
     return 0;
 }
 

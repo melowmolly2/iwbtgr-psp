@@ -181,6 +181,18 @@ OBJ_TYPE_MAP = {
     "FallingCeilingSpike": 178,
     "AscentSpeedMod": 179,
     "musicChanger": 198,
+    "secret1": 199,
+    "secret2": 199,
+    "secret3": 199,
+    "secret4": 199,
+    "secret5": 199,
+    "secret6": 199,
+    "secret1trophy": 200,
+    "secret2trophy": 200,
+    "secret3trophy": 200,
+    "secret4trophy": 200,
+    "secret5trophy": 200,
+    "secret6trophy": 200,
 }
 
 # Must match src/core/types.h
@@ -1284,6 +1296,11 @@ def convert_all_rooms():
                 param_i = int(props["noFirst"])
             elif "rotato" in props or "lase" in props:
                 param_i = (1 if props.get("rotato", 0.0) != 0.0 else 0) | (2 if props.get("lase", 0.0) != 0.0 else 0)
+            elif oname in ("secret1", "secret2", "secret3", "secret4", "secret5", "secret6"):
+                param_i = int(oname[-1])
+            elif oname in ("secret1trophy", "secret2trophy", "secret3trophy",
+                           "secret4trophy", "secret5trophy", "secret6trophy"):
+                param_i = int(oname[6])
             elif oname == "musicChanger":
                 mc_map = {
                     "": 0,

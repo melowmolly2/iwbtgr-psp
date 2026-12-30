@@ -8,7 +8,26 @@
 namespace iwbtgr {
 
 static const char* SAVE_FILENAME = "save.dat";
-static const uint32_t SAVE_MAGIC = 0x53425749u; // "IWBS"
+static const char* SETTINGS_FILENAME = "settings.dat";
+static const uint32_t SAVE_MAGIC = 0x53425749u;    // "IWBS"
+static const uint32_t PROFILE_MAGIC = 0x50425749u; // "IWBP"
+
+static const char* diff_name_from_id(int d) {
+    if (d == 0) return "MEDIUM";
+    if (d == 1) return "HARD";
+    if (d == 2) return "VERY HARD";
+    if (d == 3) return "IMPOSSIBLE";
+    return "MEDIUM";
+}
+
+static int popcount_u16(uint16_t v) {
+    int c = 0;
+    while (v) {
+        c += int(v & 1u);
+        v >>= 1;
+    }
+    return c;
+}
 
 uint32_t GameEngine::next_rng() {
     rng_state_ = rng_state_ * 1664525u + 1013904223u;
@@ -123,7 +142,9 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     }
 
     std::string data_root = "data";
+    save_dir_.clear();
     save_path_ = SAVE_FILENAME;
+    settings_path_ = SETTINGS_FILENAME;
     tas_replay_path_ = "replay.tas";
     story_tas_path_ = "story_speedrun.tas";
     if (assets_root_.size() > 6 &&
@@ -131,8 +152,10 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
         (assets_root_[assets_root_.size() - 7] == '/' ||
          assets_root_[assets_root_.size() - 7] == '\\')) {
         std::string base = assets_root_.substr(0, assets_root_.size() - 6);
+        save_dir_ = base;
         data_root = base + "data";
         save_path_ = base + SAVE_FILENAME;
+        settings_path_ = base + SETTINGS_FILENAME;
         tas_replay_path_ = base + "replay.tas";
         story_tas_path_ = base + "story_speedrun.tas";
     }
@@ -155,8 +178,18 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
     last_split_idx_ = -1;
     plat_audio_init(data_root);
 
+    std::memset(&profile_, 0, sizeof(profile_));
+    profile_.magic = PROFILE_MAGIC;
+    profile_.version = 1;
+    profile_.bgm_vol = uint8_t(plat_get_bgm_volume());
+    profile_.sfx_vol = uint8_t(plat_get_sfx_volume());
+    profile_.display_mode = uint8_t(display_mode_);
+    load_profile_file();
+
     std::memset(&save_, 0, sizeof(save_));
-    load_save_file();
+    std::memset(save_slots_, 0, sizeof(save_slots_));
+    active_save_slot_ = 0;
+    load_all_save_slots();
     boss_orbs_ = 0;
     boss_rush_mode_ = false;
     session_has_save_ = false;
@@ -184,6 +217,9 @@ bool GameEngine::init(const std::string& assets_root, bool skip_title) {
         update_camera();
     } else {
         state_ = STATE_TITLE;
+        title_cursor_ = 0;
+        plat_stop_jingle();
+        plat_play_bgm("zelda");
     }
     return true;
 }
@@ -434,6 +470,18 @@ void GameEngine::reset_room_instances() {
         if (inst.obj_type == OBJ_SAVE_MEDIUM && diff_ > 0) inst.exists = false;
         if (inst.obj_type == OBJ_SAVE_HARD && diff_ > 1) inst.exists = false;
         if (inst.obj_type == OBJ_SAVE_VERY_HARD && diff_ > 2) inst.exists = false;
+        if (inst.obj_type == OBJ_SECRET_ITEM) {
+            int sid = int(inst.param_i);
+            if (sid >= 1 && sid <= 6 && (profile_.secrets_mask & uint8_t(1u << (sid - 1)))) {
+                inst.exists = false;
+            }
+        }
+        if (inst.obj_type == OBJ_SECRET_TROPHY) {
+            int sid = int(inst.param_i);
+            if (sid < 1 || sid > 6 || !(profile_.secrets_mask & uint8_t(1u << (sid - 1)))) {
+                inst.exists = false;
+            }
+        }
         if (inst.obj_type == OBJ_JUMP_REFRESHER) inst.exists = false; // Boshy only
         if (current_room_id_ == 7 && inst.hex_id == 0x000EB81Cu) {
             // FallStair (rCastlevania): solid until player stands on it, then shakes 20f and falls
@@ -1036,26 +1084,95 @@ void GameEngine::update_camera() {
     cam_y_ = std::max(0.0f, std::min(cy, float(rh - VIRTUAL_H)));
 }
 
-void GameEngine::load_save_file() {
-    std::vector<uint8_t> data;
-    if (!plat_read_file(save_path_.empty() ? std::string(SAVE_FILENAME) : save_path_, data)) return;
-    if (data.size() < 28) return;
+std::string GameEngine::save_slot_path(int slot) const {
+    int s = (slot < 0) ? 0 : ((slot > 2) ? 2 : slot);
+    char fname[16];
+    std::snprintf(fname, sizeof(fname), "save%d.dat", s + 1);
+    return save_dir_ + fname;
+}
+
+static bool parse_save_blob(const std::vector<uint8_t>& data, SaveData& out) {
+    if (data.size() < 28) return false;
     SaveData tmp;
     std::memset(&tmp, 0, sizeof(tmp));
     size_t ncopy = std::min(data.size(), sizeof(SaveData));
     std::memcpy(&tmp, data.data(), ncopy);
-    if (tmp.magic == SAVE_MAGIC && (tmp.version >= 1 && tmp.version <= 3) && tmp.valid) {
-        if (tmp.version == 1) tmp.room_id = 0;
-        if (tmp.version < 3) tmp.boss_orbs = 0;
-        if (tmp.diff < 0 || tmp.diff > 2) return;
-        if (tmp.room_id < 0 || tmp.room_id >= 22) return;
-        if (!std::isfinite(tmp.px) || !std::isfinite(tmp.py)) return;
-        save_ = tmp;
+    if (tmp.magic != SAVE_MAGIC || tmp.version < 1 || tmp.version > 3 || !tmp.valid) return false;
+    if (tmp.version == 1) tmp.room_id = 0;
+    if (tmp.version < 3) tmp.boss_orbs = 0;
+    if (tmp.diff < 0 || tmp.diff > 3) return false;
+    if (tmp.room_id < 0 || tmp.room_id >= 22) return false;
+    if (!std::isfinite(tmp.px) || !std::isfinite(tmp.py)) return false;
+    out = tmp;
+    return true;
+}
+
+void GameEngine::load_all_save_slots() {
+    for (int s = 0; s < 3; ++s) {
+        std::memset(&save_slots_[s], 0, sizeof(SaveData));
+        std::vector<uint8_t> data;
+        if (plat_read_file(save_slot_path(s), data)) {
+            parse_save_blob(data, save_slots_[s]);
+        } else if (s == 0) {
+            // Backwards-compatible fallback for legacy save.dat
+            std::string legacy = save_path_.empty() ? std::string(SAVE_FILENAME) : save_path_;
+            if (plat_read_file(legacy, data)) {
+                parse_save_blob(data, save_slots_[0]);
+            }
+        }
+    }
+    save_ = save_slots_[active_save_slot_];
+}
+
+void GameEngine::load_save_file() {
+    load_all_save_slots();
+}
+
+void GameEngine::select_save_slot(int slot) {
+    active_save_slot_ = (slot < 0) ? 0 : ((slot > 2) ? 2 : slot);
+    save_ = save_slots_[active_save_slot_];
+}
+
+void GameEngine::delete_save_slot(int slot) {
+    int s = (slot < 0) ? 0 : ((slot > 2) ? 2 : slot);
+    std::memset(&save_slots_[s], 0, sizeof(SaveData));
+    plat_write_file(save_slot_path(s), &save_slots_[s], sizeof(SaveData));
+    if (s == active_save_slot_) {
+        std::memset(&save_, 0, sizeof(SaveData));
+        session_has_save_ = false;
     }
 }
 
 void GameEngine::write_save_file() {
-    plat_write_file(save_path_.empty() ? std::string(SAVE_FILENAME) : save_path_, &save_, sizeof(SaveData));
+    save_slots_[active_save_slot_] = save_;
+    plat_write_file(save_slot_path(active_save_slot_), &save_, sizeof(SaveData));
+}
+
+void GameEngine::load_profile_file() {
+    std::vector<uint8_t> data;
+    if (!plat_read_file(settings_path_.empty() ? std::string(SETTINGS_FILENAME) : settings_path_, data)) return;
+    if (data.size() < sizeof(GlobalProfile)) return;
+    GlobalProfile tmp;
+    std::memcpy(&tmp, data.data(), sizeof(GlobalProfile));
+    if (tmp.magic != PROFILE_MAGIC || tmp.version != 1) return;
+    tmp.secrets_mask &= 0x3Fu;
+    tmp.game_cleared = tmp.game_cleared ? 1 : 0;
+    if (tmp.bgm_vol > 100) tmp.bgm_vol = 70;
+    if (tmp.sfx_vol > 100) tmp.sfx_vol = 80;
+    profile_ = tmp;
+    plat_set_bgm_volume(int(profile_.bgm_vol));
+    plat_set_sfx_volume(int(profile_.sfx_vol));
+    display_mode_ = (profile_.display_mode == 1) ? DISPLAY_STRETCH : DISPLAY_LETTERBOX;
+}
+
+void GameEngine::save_profile_file() {
+    profile_.magic = PROFILE_MAGIC;
+    profile_.version = 1;
+    profile_.bgm_vol = uint8_t(std::max(0, std::min(100, plat_get_bgm_volume())));
+    profile_.sfx_vol = uint8_t(std::max(0, std::min(100, plat_get_sfx_volume())));
+    profile_.display_mode = (display_mode_ == DISPLAY_STRETCH) ? 1 : 0;
+    plat_write_file(settings_path_.empty() ? std::string(SETTINGS_FILENAME) : settings_path_,
+                    &profile_, sizeof(GlobalProfile));
 }
 
 void GameEngine::save_game(float sx, float sy) {
@@ -1067,7 +1184,6 @@ void GameEngine::save_game(float sx, float sy) {
     save_.px = sx;
     save_.py = sy;
     save_.valid = 1;
-    save_.pad0 = 0;
     save_.room_id = int16_t(current_room_id_);
     save_.boss_orbs = boss_orbs_;
     save_.pad1 = 0;
@@ -1202,6 +1318,11 @@ void GameEngine::on_boss_defeated(uint16_t orb_bit, const char* banner,
         }
     } else {
         save_.boss_orbs = boss_orbs_;
+        if (orb_bit == ORB_GUY) {
+            save_.cleared = 1;
+            profile_.game_cleared = 1;
+            save_profile_file();
+        }
         if (session_has_save_ && save_.valid) write_save_file();
         if (story_room >= 0) {
             change_room(story_room, use_story_xy, story_x, use_story_xy, story_y,
@@ -1847,6 +1968,7 @@ void GameEngine::step(uint32_t buttons) {
 
     if (pressed_ & BTN_TOGGLE_ASPECT) {
         display_mode_ = (display_mode_ == DISPLAY_LETTERBOX) ? DISPLAY_STRETCH : DISPLAY_LETTERBOX;
+        save_profile_file();
     }
     if (pressed_ & BTN_DEBUG) {
         show_debug_ = !show_debug_;
@@ -1855,6 +1977,8 @@ void GameEngine::step(uint32_t buttons) {
     ++total_frames_;
     if (state_ == STATE_TITLE) {
         step_title();
+    } else if (state_ == STATE_FILES) {
+        step_files();
     } else if (state_ == STATE_PAUSED) {
         step_paused();
     } else {
@@ -2029,22 +2153,35 @@ void GameEngine::start_boss_rush() {
 }
 
 void GameEngine::step_title() {
-    int items = 6 + (save_.valid ? 1 : 0) + (has_story_tas_ ? 1 : 0) + (has_replay_tas_ ? 1 : 0);
-    if (pressed_ & BTN_UP) title_cursor_ = (title_cursor_ + items - 1) % items;
-    if (pressed_ & BTN_DOWN) title_cursor_ = (title_cursor_ + 1) % items;
+    int items = 4 + (has_story_tas_ ? 1 : 0) + (has_replay_tas_ ? 1 : 0);
+    if (pressed_ & BTN_UP) {
+        title_cursor_ = (title_cursor_ + items - 1) % items;
+        plat_play_sfx("click");
+    }
+    if (pressed_ & BTN_DOWN) {
+        title_cursor_ = (title_cursor_ + 1) % items;
+        plat_play_sfx("click");
+    }
 
     if (pressed_ & (BTN_JUMP | BTN_PAUSE)) {
         int idx = title_cursor_;
-        if (save_.valid) {
-            if (idx == 0) { bot_enabled_ = false; tas_.stop(); load_from_save(); return; }
-            --idx;
+        if (idx == 0) {
+            bot_enabled_ = false;
+            tas_.stop();
+            load_all_save_slots();
+            state_ = STATE_FILES;
+            files_slot_cursor_ = active_save_slot_;
+            files_sub_mode_ = 0;
+            files_action_cursor_ = 0;
+            files_diff_cursor_ = 0;
+            files_confirm_del_ = 0;
+            plat_play_sfx("click");
+            plat_play_bgm("saveselect");
+            return;
         }
-        if (idx == 0) { bot_enabled_ = false; tas_.stop(); start_new_game(0); return; }
-        if (idx == 1) { bot_enabled_ = false; tas_.stop(); start_new_game(1); return; }
-        if (idx == 2) { bot_enabled_ = false; tas_.stop(); start_new_game(2); return; }
-        if (idx == 3) { bot_enabled_ = false; tas_.stop(); start_boss_rush(); return; }
-        if (idx == 4) { start_bot_boss_rush(); return; }
-        idx -= 5;
+        if (idx == 1) { bot_enabled_ = false; tas_.stop(); start_boss_rush(); return; }
+        if (idx == 2) { start_bot_boss_rush(); return; }
+        idx -= 3;
         if (has_story_tas_) {
             if (idx == 0) { start_tas_replay(story_tas_path_); return; }
             --idx;
@@ -2055,6 +2192,107 @@ void GameEngine::step_title() {
         }
         if (idx == 0) {
             display_mode_ = (display_mode_ == DISPLAY_LETTERBOX) ? DISPLAY_STRETCH : DISPLAY_LETTERBOX;
+            save_profile_file();
+            plat_play_sfx("click");
+        }
+    }
+}
+
+void GameEngine::step_files() {
+    const bool has_data = (save_slots_[files_slot_cursor_].valid != 0);
+
+    if (files_sub_mode_ == 0) {
+        if (pressed_ & BTN_LEFT) {
+            files_slot_cursor_ = (files_slot_cursor_ + 2) % 3;
+            plat_play_sfx("click");
+        }
+        if (pressed_ & BTN_RIGHT) {
+            files_slot_cursor_ = (files_slot_cursor_ + 1) % 3;
+            plat_play_sfx("click");
+        }
+        if (pressed_ & (BTN_SHOOT | BTN_RESTART)) {
+            state_ = STATE_TITLE;
+            plat_play_sfx("click");
+            plat_play_bgm("zelda");
+            return;
+        }
+        if (pressed_ & (BTN_JUMP | BTN_PAUSE)) {
+            files_sub_mode_ = 1;
+            files_action_cursor_ = 0;
+            files_diff_cursor_ = has_data ? std::max(0, std::min(3, int(save_slots_[files_slot_cursor_].diff))) : 0;
+            plat_play_sfx("click");
+            return;
+        }
+    } else if (files_sub_mode_ == 1) {
+        int action_count = has_data ? 3 : 1;
+        if (pressed_ & BTN_UP) {
+            files_action_cursor_ = (files_action_cursor_ + action_count - 1) % action_count;
+            plat_play_sfx("click");
+        }
+        if (pressed_ & BTN_DOWN) {
+            files_action_cursor_ = (files_action_cursor_ + 1) % action_count;
+            plat_play_sfx("click");
+        }
+        bool on_new_game = (!has_data && files_action_cursor_ == 0) || (has_data && files_action_cursor_ == 1);
+        if (on_new_game) {
+            if (pressed_ & BTN_LEFT) {
+                files_diff_cursor_ = (files_diff_cursor_ + 3) % 4;
+                plat_play_sfx("click");
+            }
+            if (pressed_ & BTN_RIGHT) {
+                files_diff_cursor_ = (files_diff_cursor_ + 1) % 4;
+                plat_play_sfx("click");
+            }
+        }
+        if (pressed_ & (BTN_SHOOT | BTN_RESTART)) {
+            files_sub_mode_ = 0;
+            plat_play_sfx("click");
+            return;
+        }
+        if (pressed_ & (BTN_JUMP | BTN_PAUSE)) {
+            if (has_data && files_action_cursor_ == 0) {
+                // LOAD GAME
+                select_save_slot(files_slot_cursor_);
+                bot_enabled_ = false;
+                tas_.stop();
+                load_from_save();
+                return;
+            } else if (on_new_game) {
+                // NEW GAME on selected slot
+                select_save_slot(files_slot_cursor_);
+                std::memset(&save_, 0, sizeof(SaveData));
+                bot_enabled_ = false;
+                tas_.stop();
+                start_new_game(files_diff_cursor_);
+                return;
+            } else if (has_data && files_action_cursor_ == 2) {
+                // DELETE SAVE -> confirm
+                files_sub_mode_ = 2;
+                files_confirm_del_ = 0;
+                plat_play_sfx("click");
+                return;
+            }
+        }
+    } else if (files_sub_mode_ == 2) {
+        if (pressed_ & (BTN_LEFT | BTN_RIGHT)) {
+            files_confirm_del_ = 1 - files_confirm_del_;
+            plat_play_sfx("click");
+        }
+        if (pressed_ & (BTN_SHOOT | BTN_RESTART)) {
+            files_sub_mode_ = 1;
+            plat_play_sfx("click");
+            return;
+        }
+        if (pressed_ & (BTN_JUMP | BTN_PAUSE)) {
+            if (files_confirm_del_ == 1) {
+                delete_save_slot(files_slot_cursor_);
+                files_sub_mode_ = 0;
+                plat_play_sfx("explode");
+            } else {
+                files_sub_mode_ = 1;
+                plat_play_sfx("click");
+            }
+            return;
         }
     }
 }
@@ -2077,17 +2315,21 @@ void GameEngine::step_paused() {
     if (pause_cursor_ == 5) {
         if (pressed_ & BTN_LEFT) {
             plat_set_bgm_volume(plat_get_bgm_volume() - 10);
+            save_profile_file();
             plat_play_sfx("click");
         } else if (pressed_ & BTN_RIGHT) {
             plat_set_bgm_volume(plat_get_bgm_volume() + 10);
+            save_profile_file();
             plat_play_sfx("click");
         }
     } else if (pause_cursor_ == 6) {
         if (pressed_ & BTN_LEFT) {
             plat_set_sfx_volume(plat_get_sfx_volume() - 10);
+            save_profile_file();
             plat_play_sfx("click");
         } else if (pressed_ & BTN_RIGHT) {
             plat_set_sfx_volume(plat_get_sfx_volume() + 10);
+            save_profile_file();
             plat_play_sfx("click");
         }
     }
@@ -2108,11 +2350,14 @@ void GameEngine::step_paused() {
             plat_resume_bgm();
         } else if (pause_cursor_ == 4) {
             display_mode_ = (display_mode_ == DISPLAY_LETTERBOX) ? DISPLAY_STRETCH : DISPLAY_LETTERBOX;
+            save_profile_file();
         } else if (pause_cursor_ == 5) {
             plat_set_bgm_volume((plat_get_bgm_volume() > 0) ? 0 : 70);
+            save_profile_file();
             plat_play_sfx("click");
         } else if (pause_cursor_ == 6) {
             plat_set_sfx_volume((plat_get_sfx_volume() > 0) ? 0 : 80);
+            save_profile_file();
             plat_play_sfx("click");
         } else if (pause_cursor_ == 7) {
             bot_enabled_ = false;
@@ -3518,6 +3763,45 @@ void GameEngine::step_instances() {
             continue;
         }
 
+        // secret1..6.gml: bob vertically and unlock on player touch
+        if (inst.obj_type == OBJ_SECRET_ITEM) {
+            inst.timer = (inst.timer + 1) % 30;
+            float f = float(inst.timer) * 0.2f;
+            float bob = std::floor(std::fabs(3.0f - f) + 0.5f);
+            inst.y = inst.ystart - 3.0f + bob;
+            if (player_.alive) {
+                int sid_spr = (inst.mask_id >= 0) ? inst.mask_id : inst.sprite_id;
+                CollBody pb = {player_.x, player_.y, 1.0f, 1.0f, player_.mask_id, 0};
+                bool hit = false;
+                if (sid_spr >= 0) {
+                    CollBody sb = {inst.x, inst.y, inst.xscale, inst.yscale, sid_spr, 0};
+                    hit = bodies_collide(assets_, pb, sb);
+                } else {
+                    hit = (std::fabs(player_.x - inst.x) < 20.0f && std::fabs(player_.y - inst.y) < 20.0f);
+                }
+                if (hit) {
+                    int sid = int(inst.param_i);
+                    if (sid >= 1 && sid <= 6) {
+                        profile_.secrets_mask |= uint8_t(1u << (sid - 1));
+                        save_profile_file();
+                        plat_play_sfx("item");
+                        if ((profile_.secrets_mask & 0x3Fu) == 0x3Fu && profile_.game_cleared) {
+                            plat_play_important("item get 1");
+                            banner_text_ = "ALL 6 SECRETS UNLOCKED!";
+                        } else {
+                            char sbuf[32];
+                            std::snprintf(sbuf, sizeof(sbuf), "SECRET %d/6 FOUND!",
+                                          popcount_u16(profile_.secrets_mask));
+                            banner_text_ = sbuf;
+                        }
+                        banner_timer_ = 120;
+                    }
+                    inst.exists = false;
+                }
+            }
+            continue;
+        }
+
         // AscentSpeedMod.gml: touching it speeds up AscentPlatform by vspeed -= 1 and destroys self
         if (inst.obj_type == OBJ_ASCENT_SPEED_MOD && player_.alive) {
             int msid = (inst.mask_id >= 0) ? inst.mask_id : inst.sprite_id;
@@ -4616,24 +4900,26 @@ void GameEngine::render() {
         }
     } else if (state_ == STATE_TITLE) {
         plat_draw_rect_screen(0, 0, PSP_W, PSP_H, make_rgba(8, 10, 20, 220));
-        plat_draw_text_screen(88, 28, "I WANNA BE THE GUY", make_rgba(255, 80, 80), 2);
-        plat_draw_text_screen(128, 52, "REMASTERED 1.5.3 - PSP PORT", make_rgba(220, 220, 240), 1);
-        plat_draw_text_screen(100, 66, "ALL 22 ROOMS + 8 BOSSES + BOSS RUSH", make_rgba(150, 200, 255), 1);
+        plat_draw_text_screen(88, 24, "I WANNA BE THE GUY", make_rgba(255, 80, 80), 2);
+        plat_draw_text_screen(128, 48, "REMASTERED 1.5.3 - PSP PORT", make_rgba(220, 220, 240), 1);
+        char sub[64];
+        std::snprintf(sub, sizeof(sub), "22 ROOMS | 8 BOSSES | SECRETS: %d/6%s",
+                      popcount_u16(profile_.secrets_mask),
+                      profile_.game_cleared ? " [CLEAR]" : "");
+        int sx = std::max(8, (PSP_W - int(std::strlen(sub)) * 8) / 2);
+        plat_draw_text_screen(sx, 64, sub, make_rgba(150, 200, 255), 1);
 
-        int y = 82;
+        int y = 92;
         int idx = 0;
         auto item = [&](const char* label) {
             bool sel = (idx == title_cursor_);
             uint32_t col = sel ? make_rgba(255, 255, 100) : make_rgba(200, 200, 210);
-            if (sel) plat_draw_text_screen(126, y, ">", col, 1);
-            plat_draw_text_screen(142, y, label, col, 1);
-            y += 15;
+            if (sel) plat_draw_text_screen(116, y, ">", col, 1);
+            plat_draw_text_screen(132, y, label, col, 1);
+            y += 18;
             ++idx;
         };
-        if (save_.valid) item("CONTINUE SAVE");
-        item("NEW GAME - MEDIUM");
-        item("NEW GAME - HARD");
-        item("NEW GAME - VERY HARD");
+        item("PLAY GAME (3 SAVE SLOTS)");
         item("BOSS RUSH (8 BOSSES)");
         item("BOT: BOSS RUSH (8 BOSSES)");
         if (has_story_tas_) item("SPEEDRUN: STORY.TAS");
@@ -4647,6 +4933,95 @@ void GameEngine::render() {
                       plat_name(), float(assets_.total_tex_ram_bytes()) / (1024.0f * 1024.0f));
         int mx = std::max(8, (PSP_W - int(std::strlen(mem)) * 8) / 2);
         plat_draw_text_screen(mx, 254, mem, make_rgba(110, 180, 130), 1);
+    } else if (state_ == STATE_FILES) {
+        plat_draw_rect_screen(0, 0, PSP_W, PSP_H, make_rgba(10, 12, 24, 238));
+        plat_draw_text_screen(14, 10, "SELECT SAVE FILE", make_rgba(255, 220, 120), 1);
+        char sec_hdr[32];
+        std::snprintf(sec_hdr, sizeof(sec_hdr), "SECRETS: %d/6", popcount_u16(profile_.secrets_mask));
+        plat_draw_text_screen(360, 10, sec_hdr, make_rgba(140, 220, 255), 1);
+
+        for (int s = 0; s < 3; ++s) {
+            int bx = 12 + s * 154;
+            int by = 28;
+            int bw = 148;
+            int bh = 162;
+            bool sel = (s == files_slot_cursor_);
+            uint32_t border = sel ? make_rgba(255, 230, 90, 255) : make_rgba(70, 80, 110, 255);
+            plat_draw_rect_screen(bx - 2, by - 2, bw + 4, bh + 4, border);
+            plat_draw_rect_screen(bx, by, bw, bh, sel ? make_rgba(24, 28, 52, 255) : make_rgba(16, 18, 34, 255));
+
+            char title[16];
+            std::snprintf(title, sizeof(title), "DATA %d", s + 1);
+            plat_draw_text_screen(bx + 46, by + 8, title,
+                                  sel ? make_rgba(255, 255, 130) : make_rgba(190, 200, 220), 1);
+
+            const SaveData& sd = save_slots_[s];
+            if (sd.valid) {
+                plat_draw_text_screen(bx + 10, by + 28, diff_name_from_id(sd.diff),
+                                      (sd.diff == 3) ? make_rgba(255, 90, 90) : make_rgba(160, 230, 255), 1);
+                if (sd.cleared) {
+                    plat_draw_text_screen(bx + 96, by + 28, "CLEAR", make_rgba(255, 215, 60), 1);
+                }
+                char dline[32], tline[32], oline[32], rline[32];
+                std::snprintf(dline, sizeof(dline), "DEATHS: %d", sd.deaths);
+                uint32_t total_sec = sd.ticks / 50u;
+                uint32_t hh = total_sec / 3600u;
+                uint32_t mm = (total_sec % 3600u) / 60u;
+                uint32_t ss = total_sec % 60u;
+                std::snprintf(tline, sizeof(tline), "TIME: %02u:%02u:%02u",
+                              unsigned(hh), unsigned(mm), unsigned(ss));
+                int orbs = popcount_u16(sd.boss_orbs & 0xFFu);
+                std::snprintf(oline, sizeof(oline), "BOSSES: %d/8", orbs);
+                const char* rn = room_name_from_id(int(sd.room_id));
+                std::snprintf(rline, sizeof(rline), "%.16s", rn ? rn : "rGuy1");
+
+                plat_draw_text_screen(bx + 10, by + 48, dline, make_rgba(225, 225, 235), 1);
+                plat_draw_text_screen(bx + 10, by + 66, tline, make_rgba(225, 225, 235), 1);
+                plat_draw_text_screen(bx + 10, by + 84, oline, make_rgba(220, 240, 170), 1);
+                for (int oi = 0; oi < 8; ++oi) {
+                    bool got = ((sd.boss_orbs & (1u << oi)) != 0);
+                    plat_draw_rect_screen(bx + 10 + oi * 16, by + 100, 12, 10,
+                                          got ? make_rgba(255, 200, 60, 255) : make_rgba(45, 48, 66, 255));
+                }
+                plat_draw_text_screen(bx + 10, by + 122, rline, make_rgba(155, 175, 205), 1);
+            } else {
+                plat_draw_text_screen(bx + 42, by + 76, "NO DATA", make_rgba(120, 130, 155), 1);
+            }
+        }
+
+        // Bottom action bar
+        plat_draw_rect_screen(12, 198, 456, 64, make_rgba(14, 16, 30, 245));
+        const bool has_data = (save_slots_[files_slot_cursor_].valid != 0);
+        if (files_sub_mode_ == 0) {
+            plat_draw_text_screen(24, 210, "LEFT/RIGHT: SELECT SLOT    X/Z: OPEN SLOT", make_rgba(240, 240, 255), 1);
+            plat_draw_text_screen(24, 230, "[]/X OR TRI/L: BACK TO TITLE", make_rgba(160, 170, 195), 1);
+        } else if (files_sub_mode_ == 1) {
+            char ng_line[48];
+            std::snprintf(ng_line, sizeof(ng_line), "NEW GAME: <%s>", diff_name_from_id(files_diff_cursor_));
+            if (has_data) {
+                const char* acts[3] = {"LOAD GAME", ng_line, "DELETE SAVE"};
+                for (int a = 0; a < 3; ++a) {
+                    bool asel = (a == files_action_cursor_);
+                    uint32_t col = asel ? make_rgba(255, 255, 100) : make_rgba(195, 200, 215);
+                    if (a == 2 && asel) col = make_rgba(255, 110, 110);
+                    if (asel) plat_draw_text_screen(24, 206 + a * 18, ">", col, 1);
+                    plat_draw_text_screen(38, 206 + a * 18, acts[a], col, 1);
+                }
+            } else {
+                plat_draw_text_screen(24, 212, ">", make_rgba(255, 255, 100), 1);
+                plat_draw_text_screen(38, 212, ng_line, make_rgba(255, 255, 100), 1);
+                plat_draw_text_screen(38, 234, "LEFT/RIGHT: DIFFICULTY   X/Z: START   []/TRI: BACK",
+                                      make_rgba(160, 170, 195), 1);
+            }
+        } else if (files_sub_mode_ == 2) {
+            char q[48];
+            std::snprintf(q, sizeof(q), "DELETE DATA %d? THIS CANNOT BE UNDONE.", files_slot_cursor_ + 1);
+            plat_draw_text_screen(24, 208, q, make_rgba(255, 130, 130), 1);
+            plat_draw_text_screen(120, 232, (files_confirm_del_ == 0) ? "> NO" : "  NO",
+                                  (files_confirm_del_ == 0) ? make_rgba(255, 255, 100) : make_rgba(180, 180, 200), 1);
+            plat_draw_text_screen(240, 232, (files_confirm_del_ == 1) ? "> YES, DELETE" : "  YES, DELETE",
+                                  (files_confirm_del_ == 1) ? make_rgba(255, 90, 90) : make_rgba(180, 180, 200), 1);
+        }
     } else if (state_ == STATE_PAUSED) {
         plat_draw_rect_screen(112, 26, 256, 224, make_rgba(0, 0, 0, 230));
         plat_draw_text_screen(216, 36, "PAUSED", make_rgba(255, 255, 255), 1);
@@ -4670,8 +5045,9 @@ void GameEngine::render() {
             plat_draw_text_screen(144, 56 + i * 17, opts[i], col, 1);
         }
         char dline[64];
-        std::snprintf(dline, sizeof(dline), "DEATHS: %d  DIFF: %d", deaths_, diff_);
-        plat_draw_text_screen(154, 200, dline, make_rgba(180, 180, 200), 1);
+        std::snprintf(dline, sizeof(dline), "DEATHS:%d %s S%d",
+                      deaths_, diff_name_from_id(diff_), active_save_slot_ + 1);
+        plat_draw_text_screen(136, 200, dline, make_rgba(180, 180, 200), 1);
         const char* amode = plat_audio_has_external_data()
                                 ? "AUDIO: GM8.2 DATA/"
                                 : "AUDIO: RETRO SYNTH";
