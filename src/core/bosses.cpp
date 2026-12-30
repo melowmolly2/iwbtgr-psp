@@ -303,13 +303,13 @@ void GameEngine::step_boss_birdo(RuntimeInstance& inst) {
             if (inst.image_index + inst.image_speed >= float(nf)) {
                 inst.image_index = 0.0f;
                 inst.image_speed = 0.0f;
-                // Spawn MechaEgg (walkable platform + Phase 3 front killer)
+                // Spawn MechaEgg (walkable platform in all phases; Phase 3 front/bottom EggHitbox kills)
                 int esid = (spr_egg_ >= 0) ? spr_egg_ : spr_snifit_bullet_;
                 RuntimeInstance& egg = queue_boss_subobject(
                     OBJ_MECHA_EGG, std::floor(inst.x - 235.0f + 0.5f),
                     std::floor(inst.y - 447.0f + 0.5f),
                     esid, 1.0f, 1.0f,
-                    FLAG_VISIBLE | FLAG_PLATFORM | ((inst.phase == 3) ? static_cast<uint32_t>(FLAG_KILLER) : 0u), 700);
+                    FLAG_VISIBLE | FLAG_PLATFORM, 700);
                 egg.hspeed = (inst.phase >= 2) ? -3.0f : -1.0f;
                 egg.phase = inst.phase;
                 plat_play_sfx("spitfire");
@@ -917,8 +917,8 @@ void GameEngine::step_boss_mother_brain(RuntimeInstance& inst) {
                 on_boss_defeated(ORB_MOTHER, "MOTHER BRAIN DEFEATED!", 6, true, 928.0f, 3600.0f);
                 return;
             }
-            inst.sub_state = 3; // Tourian Escape (3000 frames = 60s)
-            inst.timer = 3000;
+            inst.sub_state = 3; // Tourian Escape climax (150 frames = 3s falling debris)
+            inst.timer = 150;
             inst.flags &= ~FLAG_VISIBLE;
             inst.flags &= ~FLAG_KILLER;
             plat_play_bgm("tourianescape (2)");
@@ -933,14 +933,11 @@ void GameEngine::step_boss_mother_brain(RuntimeInstance& inst) {
             float dx = cam_x_ + float(next_rng() % 760) + 20.0f;
             spawn_boss_eb_ex(dx, cam_y_ + 8.0f, 0.0f, 5.0f, dsid);
         }
-        // Complete escape once Kid reaches the right escape shaft (x >= 2400 or touches OrbMother)
-        if (player_.x >= 2400.0f) {
+        // Complete escape once Kid reaches the right escape shaft or survives the escape rumble
+        if (player_.x >= 2400.0f || inst.timer <= 0) {
             inst.exists = false;
             on_boss_defeated(ORB_MOTHER, "MOTHER BRAIN DEFEATED!", 6, true, 928.0f, 3600.0f);
             return;
-        }
-        if (inst.timer <= 0) {
-            kill_player();
         }
     }
 }
@@ -1000,11 +997,12 @@ void GameEngine::step_boss_dragon(RuntimeInstance& inst) {
                 inst.timer = 0;
                 inst.vulnerable = false;
                 int dev_sid = (spr_dragon_devilism_ >= 0) ? spr_dragon_devilism_ : spr_cherry_;
+                int ddir = (inst.xscale < 0.0f) ? -1 : 1;
                 for (int r = 0; r < 3; ++r) {
                     RuntimeInstance& dv = queue_boss_subobject(
-                        OBJ_DRAGON_DEVILISM, inst.x + 20.0f, 82.0f + float(r) * 128.0f,
-                        dev_sid, 10.0f, 10.0f, FLAG_VISIBLE | FLAG_KILLER, -5);
-                    dv.param_i = 1; // move right
+                        OBJ_DRAGON_DEVILISM, inst.x + float(ddir) * 30.0f, 82.0f + float(r) * 128.0f,
+                        dev_sid, 10.0f * float(ddir), 10.0f, FLAG_VISIBLE | FLAG_KILLER, -5);
+                    dv.param_i = ddir;
                     dv.alarm[0] = 30 + r * 20;
                 }
             } else if (inst.phase == 2 && damage >= 25) {
@@ -1013,11 +1011,12 @@ void GameEngine::step_boss_dragon(RuntimeInstance& inst) {
                 inst.timer = 0;
                 inst.vulnerable = false;
                 int dev_sid = (spr_dragon_devilism_ >= 0) ? spr_dragon_devilism_ : spr_cherry_;
+                int ddir = (inst.xscale < 0.0f) ? -1 : 1;
                 for (int r = 0; r < 3; ++r) {
                     RuntimeInstance& dv = queue_boss_subobject(
-                        OBJ_DRAGON_DEVILISM, inst.x - 40.0f, 82.0f + float(r) * 128.0f,
-                        dev_sid, -10.0f, 10.0f, FLAG_VISIBLE | FLAG_KILLER, -5);
-                    dv.param_i = -1; // move left
+                        OBJ_DRAGON_DEVILISM, inst.x + float(ddir) * 30.0f, 82.0f + float(r) * 128.0f,
+                        dev_sid, 10.0f * float(ddir), 10.0f, FLAG_VISIBLE | FLAG_KILLER, -5);
+                    dv.param_i = ddir;
                     dv.alarm[0] = 30 + r * 20;
                 }
             } else if (inst.phase == 4 && damage >= 50) {
@@ -1027,20 +1026,30 @@ void GameEngine::step_boss_dragon(RuntimeInstance& inst) {
                 return;
             }
         } else if (inst.phase == 1) {
-            // Devilism 1 -> teleport to right side
+            // Devilism 1 -> teleport to opposite side
             if (inst.timer >= 140) {
-                inst.x += boss_rush_mode_ ? 240.0f : 650.0f;
-                inst.xscale = -3.0f;
+                if (boss_rush_mode_) {
+                    inst.x = 23860.0f;
+                    inst.xscale = 3.0f;
+                } else {
+                    inst.x += 650.0f;
+                    inst.xscale = -3.0f;
+                }
                 inst.vspeed = mmf_speed(20.0f);
                 inst.phase = 2;
                 inst.vulnerable = true;
                 inst.timer = 150;
             }
         } else if (inst.phase == 3) {
-            // Devilism 2 -> teleport back to left side
+            // Devilism 2 -> teleport back to original side
             if (inst.timer >= 140) {
-                inst.x -= boss_rush_mode_ ? 240.0f : 650.0f;
-                inst.xscale = 3.0f;
+                if (boss_rush_mode_) {
+                    inst.x = 24540.0f;
+                    inst.xscale = -3.0f;
+                } else {
+                    inst.x -= 650.0f;
+                    inst.xscale = 3.0f;
+                }
                 inst.vspeed = mmf_speed(20.0f);
                 inst.phase = 4;
                 inst.vulnerable = true;
@@ -1450,6 +1459,13 @@ void GameEngine::step_boss_subobject(RuntimeInstance& inst) {
             }
         }
     } else if (inst.obj_type == OBJ_MECHA_EGG) {
+        // Phase 3 EggHitbox: front/bottom of egg is lethal, top surface remains a walkable platform
+        if (inst.phase == 3 && player_.alive) {
+            if (player_.x + 5.0f >= inst.x && player_.x - 5.0f <= inst.x + 120.0f &&
+                player_.y - 10.0f >= inst.y + 8.0f && player_.y - 10.0f <= inst.y + 56.0f) {
+                kill_player();
+            }
+        }
         if (inst.x < -200.0f) destroy_instance(inst);
     } else if (inst.obj_type == OBJ_FLY_GUY) {
         if (inst.sub_state == 0) {

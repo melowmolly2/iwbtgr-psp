@@ -707,8 +707,10 @@ void GameEngine::reset_room_instances() {
                 if (boss_rush_mode_) {
                     inst.x = 24540.0f;
                     inst.xstart = 24540.0f;
+                    inst.xscale = -3.0f;
+                } else {
+                    inst.xscale = 3.0f;
                 }
-                inst.xscale = 3.0f;
                 inst.yscale = 3.0f;
                 inst.hp = 50; // 10 -> Devilism 1, 25 -> Devilism 2, 50 -> KO
                 inst.max_hp = 50;
@@ -2607,9 +2609,6 @@ void GameEngine::step_player() {
                 player_.y = inst.y - 9.0f;
                 if (!place_free(player_.x, player_.y)) {
                     player_.y = yp;
-                }
-                if (inst.hspeed != 0.0f && place_free(player_.x + inst.hspeed, player_.y)) {
-                    player_.x += inst.hspeed;
                 }
                 player_.vspeed = (inst.vspeed >= 0.0f) ? inst.vspeed : 0.0f;
                 player_.on_platform = true;

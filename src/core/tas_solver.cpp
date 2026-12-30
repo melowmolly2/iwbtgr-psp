@@ -420,7 +420,7 @@ static bool solve_wait_first_spike(GameEngine& eng, TasRunner& tas, const Solver
             float py = eng.player().y;
             float tx = 144.0f;
             if (py > 595.0f) tx = 144.0f;
-            else if (py > 375.0f) tx = 240.0f;
+            else if (py > 435.0f) tx = 240.0f;
             else if (py > 151.0f) tx = 76.0f;
             else tx = 12.0f;
             if (eng.player().x < tx - 2.0f) btn = uint32_t(BTN_RIGHT);
@@ -481,7 +481,7 @@ static bool solve_wait_first_spike(GameEngine& eng, TasRunner& tas, const Solver
             const RuntimeInstance* vic = eng.find_instance_by_hex(0x00066F3Cu);
             done = (vic && vic->exists && vic->sub_state == 2);
         } else if (wp.target_orb == 16) {
-            done = (eng.player().x >= 1310.0f);
+            done = (eng.player().x >= 1285.0f);
         } else if (wp.target_orb == 15) {
             const RuntimeInstance* lf = eng.find_instance_by_hex(0x002D6DABu);
             done = (lf && lf->exists && lf->x <= 1060.0f && lf->hspeed > 0.0f);
@@ -639,11 +639,11 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         // 15d. rGraveyard S(1,1): hop left onto block (992,832) safe gap (x=1024..1055)
         {"rGrave S(1,1) LeftStep", 4, 1020,  785, 1058,  828, 1038,  822,  940,  740, 1240,  920,  60, 24, 6, WP_BEAM,          0},
         // 15e. rGraveyard S(1,1): jump up-right over spikeUp (1216,704) onto right end of block (1152,736)
-        {"rGrave S(1,1) TopRight", 4, 1248,  630, 1295,  732, 1265,  720,  940,  600, 1340,  860,  80, 24, 6, WP_BEAM,          0},
+        {"rGrave S(1,1) TopRight", 4, 1248,  715, 1295,  732, 1265,  727,  940,  600, 1340,  860,  80, 24, 6, WP_BEAM,          0},
         // 15f. rGraveyard S(1,1) -> S(1,0): shoot homing BIRDs while climbing into S(1,0) (saveVeryHard 1408,480)
-        {"rGrave S(1,1)->S(1,0)",  4, 1340,  420, 1530,  540, 1450,  480, 1140,  360, 1560,  840, 100, 32, 6, WP_SHOOT_BEAM,    0},
+        {"rGrave S(1,1)->S(1,0)",  4, 1340,  420, 1530,  508, 1450,  480, 1140,  360, 1560,  840, 100, 32, 6, WP_SHOOT_BEAM,    0},
         // 15e. rGraveyard S(1,0): cross movingPlatform (1024,480) to left side (saveMedium 928,320)
-        {"rGrave S(1,0) Left",     4,  830,  260,  960,  500,  890,  380,  800,  200, 1560,  580, 120, 24, 6, WP_BEAM,          0},
+        {"rGrave S(1,0) Left",     4,  830,  260,  960,  500,  890,  380,  800,  200, 1560,  512, 160, 64, 6, WP_BEAM,          0},
         // 15h. rGraveyard S(1,0): stand on left ledge at x=802..829, y=320..409
         {"rGrave S(1,0) LeftBlock",4,  802,  320,  829,  409,  816,  375,  785,  200, 1020,  540,  60, 16, 6, WP_BEAM,          0},
         // 15i. rGraveyard S(1,0): jump up-right from (816,407) onto upper ledge block (960,320) (y=311)
@@ -653,15 +653,16 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         // 15k. rGraveyard S(2,0): run right across block (1632,384) and drop at x=1952..1984 to y=471
         {"rGrave S(2,0) DropRight",4, 1945,  420, 1988,  480, 1968,  465, 1600,  160, 2000,  500,  60, 16, 6, WP_BEAM,          0},
         // 15l. rGraveyard S(2,0): run left and drop to floor y=535 left of block (1824,480)
-        {"rGrave S(2,0) DropLeft", 4, 1700,  510, 1820,  542, 1780,  535, 1650,  400, 2000,  550,  80, 16, 6, WP_BEAM,          0},
+        {"rGrave S(2,0) DropLeft", 4, 1700,  530, 1820,  542, 1780,  535, 1650,  400, 2000,  550,  80, 16, 6, WP_BEAM,          3},
         // 15m. rGraveyard S(2,0): run right under block (1824,480) to moving-platform shaft bottom
         {"rGrave S(2,0) Under",    4, 2040,  460, 2140,  542, 2080,  535, 1660,  460, 2160,  550,  80, 18, 6, WP_BEAM,          0},
         // 15h. rGraveyard S(2,0): climb 3 moving platforms to saveMedium (2016,128)
         {"rGrave S(2,0) Climb",    4, 1980,   40, 2140,  160, 2040,  120, 1940,   10, 2160,  560, 120, 24, 6, WP_BEAM,          0},
         // 15i. rGraveyard S(2,0) -> S(3,0): land on PillarMove (y=119) and hop OVER block (2368,96) into S(3,0)
-        {"rGrave S(2,0)->S(3,0)",  4, 2410,   10, 2540,  220, 2430,   60, 1960,   10, 2560,  320, 100, 24, 6, WP_BEAM,          0},
-        // 15j. rGraveyard S(3,0): trigger MoonSmall (3008,352) to smash floor shaft
-        {"rGrave S(3,0) Moon",     4, 2990,  280, 3080,  440, 3020,  360, 2380,  -20, 3140,  520, 120, 24, 6, WP_SHOOT_BEAM,    0},
+        {"rGrave S(2,0)->S(3,0)",  4, 2440,   10, 2540,  220, 2460,   60, 1960,   10, 2560,  320, 100, 24, 6, WP_BEAM,          0},
+        // 15j. rGraveyard S(3,0): clear SpikeUpExtend pyramid (2720,256) onto block (2816,320), then trigger MoonSmall (3008,352)
+        {"rGrave S(3,0) OverPyr",  4, 2800,  160, 2900,  315, 2840,  200, 2380,  -20, 2960,  460,  80, 32, 6, WP_SHOOT_BEAM,    0},
+        {"rGrave S(3,0) Moon",     4, 2990,  280, 3080,  440, 3020,  360, 2760,  -20, 3140,  520,  80, 24, 6, WP_SHOOT_BEAM,    0},
         // 15k. rGraveyard S(3,0) -> rMechaBirdoBoss (room 13) via warp (2400,1216)
         {"Enter rMechaBirdo",     13,    0,    0,  800,  608, 3060, 1220, 2400,   10, 3160, 1240, 140, 24, 6, WP_BEAM,          0},
         // 16. Mecha Birdo Boss fight (handed off to BossRushBot -> warps to rFactoryOutskirts room 6 at 32,976)
@@ -681,34 +682,34 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         // 17f. rFactoryOutskirts S(2,1): drop under block (1888,1024) + spikeDowns to x=1965..2012
         {"Factory S(2,1) Under",   6, 1965, 1085, 2012, 1148, 1995, 1120, 1770,  930, 2040, 1160,  60, 16, 6, WP_BEAM,          0},
         // 17g1. rFactoryOutskirts S(2,1): climb right shaft x=1984..2075 up to y=900..940
-        {"Factory S(2,1) ClimbL",  6, 2015,  880, 2080,  940, 2048,  910, 1940,  840, 2110, 1160,  60, 16, 6, WP_SHOOT_BEAM,    0},
+        {"Factory S(2,1) ClimbL",  6, 2015,  880, 2080,  940, 2048,  910, 1940,  840, 2110, 1160,  80, 32, 6, WP_SHOOT_BEAM,    2},
         // 17g2. rFactoryOutskirts S(2,1): land on block (1952,896) (y=887) to refresh double-jump
-        {"Factory S(2,1) LedgeL",  6, 1984,  875, 2045,  890, 2010,  887, 1970,  820, 2110,  960,  30, 12, 6, WP_BEAM,          0},
-        // 17g3. rFactoryOutskirts S(2,1): double-jump up x=1984..2016 to (1984..2045, 730..766)
-        {"Factory S(2,1) OverTop", 6, 1984,  730, 2045,  766, 2010,  750, 1970,  725, 2060,  900,  40, 16, 6, WP_SHOOT_BEAM,    0},
+        {"Factory S(2,1) LedgeL",  6, 1984,  875, 2045,  890, 2010,  887, 1970,  820, 2110, 1060,  60, 24, 6, WP_BEAM,          3},
+        // 17g3. rFactoryOutskirts S(2,1): double-jump up x=1984..2016 to land on block (2016,768)
+        {"Factory S(2,1) OverTop", 6, 2032,  730, 2090,  762, 2060,  759, 1970,  725, 2120,  900,  60, 24, 6, WP_SHOOT_BEAM,    2},
         // 17g3. rFactoryOutskirts S(2,1): run right above block (2016,768) to (2176..2235, 736..780)
-        {"Factory S(2,1) TopR",    6, 2178,  730, 2238,  810, 2208,  760, 1970,  725, 2245,  900,  60, 20, 6, WP_SHOOT_BEAM,    0},
+        {"Factory S(2,1) TopR",    6, 2206,  835, 2238,  910, 2224,  760, 1970,  725, 2245,  920,  80, 32, 6, WP_SHOOT_BEAM,    0},
         // 17g4. rFactoryOutskirts S(2,1): drop down x=2144..2238 cleanly into lower corridor y=1058..1085
-        {"Factory S(2,1) DropGap", 6, 2190, 1058, 2245, 1085, 2210, 1072, 2110,  730, 2260, 1100,  60, 20, 6, WP_BEAM,          0},
-        // 17h. rFactoryOutskirts S(2,1) -> S(3,1): run right along floor y=1056..1086 into S(3,1)
-        {"Factory S(2,1)->S(3,1)", 6, 2405, 1040, 2560, 1086, 2460, 1066, 2135, 1020, 2600, 1100,  60, 16, 6, WP_BEAM,          0},
+        {"Factory S(2,1) DropGap", 6, 2205, 1058, 2260, 1085, 2215, 1075, 2110,  730, 2270, 1140, 100, 48, 3, WP_BEAM,          0},
+        // 17h. rFactoryOutskirts S(2,1) -> S(3,1): double-jump onto block (2208,1088) and run right into S(3,1)
+        {"Factory S(2,1)->S(3,1)", 6, 2405, 1040, 2560, 1086, 2460, 1066, 2135,  940, 2600, 1120,  80, 24, 6, WP_BEAM,          0},
         // 17i. rFactoryOutskirts S(3,1): RyuButton / Ryu / FactoryCeiling puzzle (skip entering RyuWind before turning it off!)
         {"Factory S(3,1) Climb1",  6, 2550,  910, 2685,  955, 2665,  945, 2390,  900, 2720, 1095,  60, 16, 6, WP_BEAM,          0},
         {"Factory S(3,1) MidL",    6, 2435,  910, 2480,  955, 2450,  945, 2400,  900, 2700,  965,  60, 16, 6, WP_BEAM,          0},
         {"Factory S(3,1) Up2",     6, 2435,  850, 2550,  892, 2480,  878, 2400,  835, 2680,  965,  60, 16, 6, WP_BEAM,          0},
         {"Factory S(3,1) GapR",    6, 2600,  845, 2685,  892, 2648,  878, 2420,  820, 2700,  900,  60, 16, 6, WP_BEAM,          0},
-        {"Factory S(3,1) Up3",     6, 2600,  755, 2685,  825, 2648,  800, 2590,  735, 2700,  900,  60, 20, 6, WP_BEAM,          0},
+        {"Factory S(3,1) Up3",     6, 2600,  755, 2685,  824, 2648,  800, 2590,  735, 2700,  900,  60, 20, 6, WP_BEAM,          3},
         {"Factory S(3,1) RyuOff",  6, 2410,  725, 2495,  825, 2450,  760, 2400,  720, 2700,  835,  60, 20, 6, WP_RYU_BTN_OFF,   0},
         {"Factory S(3,1) DropOff",   6, 2580,  845, 2685,  892, 2648,  878, 2400,  720, 2700,  900,  60, 16, 6, WP_BEAM,          0},
         {"Factory S(3,1) DropL1",    6, 2435,  910, 2480,  955, 2450,  945, 2400,  835, 2700,  965,  60, 16, 6, WP_BEAM,          0},
         {"Factory S(3,1) DropFloor", 6, 2610, 1040, 2685, 1086, 2660, 1070, 2400,  900, 2710, 1095,  60, 16, 6, WP_BEAM,          0},
-        {"Factory S(3,1) RyuTrig2",  6, 2730, 1000, 2790, 1066, 2750, 1045, 2550, 1000, 2900, 1095,  60, 16, 6, WP_RYU_TRIGGER,   0},
+        {"Factory S(3,1) RyuTrig2",  6, 2730, 1000, 2820, 1075, 2785, 1055, 2550, 1000, 2900, 1095,  60, 24, 6, WP_RYU_TRIGGER,   0},
         {"Factory S(3,1) RetFloor",  6, 2600, 1040, 2705, 1086, 2660, 1070, 2550, 1000, 2800, 1140,  40, 16, 6, WP_BEAM,          0},
         {"Factory S(3,1) Climb2",    6, 2550,  910, 2685,  955, 2610,  945, 2400,  900, 2900, 1140,  60, 16, 6, WP_BEAM,          0},
         {"Factory S(3,1) MidL2",     6, 2435,  910, 2480,  955, 2450,  945, 2400,  900, 2700,  965,  60, 16, 6, WP_BEAM,          0},
         {"Factory S(3,1) Up2B",      6, 2435,  850, 2550,  892, 2480,  878, 2400,  835, 2680,  965,  60, 16, 6, WP_BEAM,          0},
         {"Factory S(3,1) GapRB",     6, 2600,  845, 2685,  892, 2648,  878, 2420,  820, 2700,  900,  60, 16, 6, WP_BEAM,          0},
-        {"Factory S(3,1) Up3B",      6, 2600,  755, 2685,  825, 2648,  800, 2590,  735, 2700,  900,  60, 20, 6, WP_BEAM,          0},
+        {"Factory S(3,1) Up3B",      6, 2600,  755, 2685,  824, 2648,  800, 2590,  735, 2700,  900,  60, 20, 6, WP_BEAM,          3},
         {"Factory S(3,1) RyuOn",     6, 2410,  725, 2495,  825, 2450,  760, 2400,  720, 2700,  835,  60, 20, 6, WP_RYU_BTN_ON,    0},
         // 17i3. Drop back down and ride RyuWind shaft up through broken FactoryCeiling to rCastlevania (room 7)
         {"Factory S(3,1) DropOffB",  6, 2580,  845, 2685,  892, 2648,  878, 2400,  720, 2700,  900,  60, 16, 6, WP_BEAM,          0},
@@ -722,17 +723,17 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Castle S(1,1) Mid1",     7,  910,  915,  975,  960,  944,  948,  800,  860, 1170, 1150,  60, 16, 6, WP_BEAM,          0},
         {"Castle S(1,1) Mid2",     7,  910,  785,  975,  832,  944,  820,  800,  740, 1060,  970,  60, 16, 6, WP_BEAM,          0},
         {"Castle S(1,1) Top1",     7,  848,  655,  915,  704,  880,  692,  800,  600, 1040,  850,  60, 16, 6, WP_BEAM,          0},
-        {"Castle S(1,1) FallStr",  7,  965,  625, 1060,  672, 1020,  658,  830,  560, 1120,  720,  60, 16, 6, WP_BEAM,          0},
-        {"Castle S(1,1) Stairs2",  7,  885,  490,  985,  575,  935,  535,  840,  450, 1160,  710,  60, 24, 6, WP_BEAM,          0},
+        {"Castle S(1,1) FallStr",  7, 1015,  625, 1080,  672, 1045,  658,  830,  560, 1140,  720,  60, 20, 6, WP_BEAM,          0},
+        {"Castle S(1,1) Stairs2",  7,  885,  490,  985,  575,  935,  535,  840,  450, 1160,  710,  80, 48, 6, WP_BEAM,          0},
         // 18b. rCastlevania S(1,0): cross right via movingPlatform (1373,490) to right blocks (1312,416) -> (1328,352) -> movingPlatform (864,288) -> S(0,0)
-        {"Castle S(1,0) Right1",   7, 1280,  370, 1390,  420, 1340,  405,  860,  340, 1420,  620, 120, 24, 6, WP_BEAM,          0},
+        {"Castle S(1,0) Right1",   7, 1280,  370, 1390,  420, 1340,  405,  860,  340, 1420,  575, 160, 48, 6, WP_BEAM,          1},
         {"Castle S(1,0) LedgeR",   7, 1306,  310, 1385,  345, 1340,  327, 1240,  240, 1420,  430,  60, 20, 6, WP_BEAM,          0},
-        {"Castle S(1,0) RideL",    7,  905,  240,  975,  330,  935,  279,  880,  220, 1410,  430, 140, 24, 6, WP_BEAM,          0},
+        {"Castle S(1,0) RideL",    7,  905,  240,  975,  330,  935,  279,  880,  220, 1410,  360, 160, 48, 6, WP_BEAM,          1},
         {"Castle S(1,0)->S(0,0)",  7,  730,  400,  820,  480,  768,  468,  720,  220, 1020,  520,  80, 24, 6, WP_BEAM,          0},
         // 18c. rCastlevania S(0,0): cross movingPlatforms left to warp (-32,224) -> rDraculaBoss (room 12)
         {"Castle S(0,0) Mid1",     7,  460,  260,  540,  320,  495,  308,  440,  220,  830,  520, 120, 24, 6, WP_BEAM,          0},
-        {"Castle S(0,0) Mid2",     7,  240,  240,  390,  330,  310,  280,  220,  200,  560,  520, 100, 24, 6, WP_BEAM,          0},
-        {"Castle S(0,0) LowL",     7,  110,  420,  210,  495,  144,  468,   90,  220,  400,  535, 120, 24, 6, WP_BEAM,          0},
+        {"Castle S(0,0) Mid2",     7,  240,  240,  360,  330,  310,  280,  220,  200,  560,  520, 120, 32, 6, WP_BEAM,          3},
+        {"Castle S(0,0) LowL",     7,  110,  420,  210,  495,  144,  468,   90,  220,  420,  535, 140, 48, 6, WP_BEAM,          0},
         {"Enter rDraculaBoss",    12,    0,    0,  800,  608,   10,  320,  -40,  200,  220,  535,  80, 20, 6, WP_BEAM,          0},
         // 19. Dracula Boss fight (handed off to BossRushBot -> warps to rFactoryOutskirts room 6 at 2464,1072)
         {"Dracula Defeated",      12,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_BOSS_BOT,      ORB_DRACULA},
@@ -751,7 +752,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"rGuy1 ReTrigSpk",        0, 2500, 1420, 2585, 1436, 2544, 1431, 2432, 1340, 2620, 1568,  40, 16, 6, WP_WAIT_FIRST_SPIKE, 99},
         {"rGuy1 DropDodge",        0, 2436, 1545, 2458, 1562, 2445, 1559, 2432, 1340, 2620, 1568,  30, 16, 6, WP_BEAM,          0},
         {"rGuy1 WaitClear",        0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,  40,  1, 4, WP_WAIT_FIRST_SPIKE, 2},
-        {"rGuy1 ClimbHole1",       0, 2495, 1380, 2585, 1435, 2544, 1405, 2432, 1330, 2620, 1568,  40, 16, 6, WP_BEAM,          0},
+        {"rGuy1 ClimbHole1",       0, 2495, 1380, 2585, 1415, 2544, 1400, 2432, 1330, 2620, 1568,  40, 20, 6, WP_BEAM,          0},
         {"rGuy1 Left S(2,2) In",   0, 2240, 1340, 2390, 1440, 2300, 1390, 2200, 1330, 2620, 1568,  60, 16, 6, WP_BEAM,          0},
         {"rGuy1 S(2,2) PlatL",     0, 1720, 1320, 1860, 1500, 1760, 1410, 1680, 1270, 2400, 1620, 100, 24, 6, WP_BEAM,          0},
         {"rGuy1 S(1,2) In",        0, 1490, 1340, 1580, 1410, 1530, 1375, 1440, 1270, 1900, 1620,  80, 24, 6, WP_BEAM,          0},
@@ -759,7 +760,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"rGuy1 S(1,2)->S(0,2)",   0,  720, 1330,  860, 1440,  780, 1390,  680, 1270, 1320, 1740, 100, 20, 6, WP_BEAM,          0},
         {"rGuy1 S(0,2) Safe",      0,  770, 1410,  795, 1435,  782, 1431,  720, 1270,  880, 1460,  40, 16, 6, WP_BEAM,          0},
         {"rGuy1 WaitSnifitF",      0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 120,  1, 4, WP_WAIT_FIRST_SPIKE, 3},
-        {"rGuy1 S(0,2) Over512D",  0,  360, 1290,  495, 1465,  420, 1485,  310, 1270,  810, 1620,  30, 24, 6, WP_BEAM,          0},
+        {"rGuy1 S(0,2) Over512D",  0,  360, 1290,  495, 1465,  420, 1420,  310, 1270,  810, 1620,  50, 48, 6, WP_BEAM,          0},
         {"Enter rKraidgiefLair",   3,    0,    0, 6400, 1824,  400, 1820,  320, 1270,  520, 1860,  40, 20, 6, WP_BEAM,          2},
         // 21a. rKraidgiefLair S(0,0): wait safely in empty right column (x=512..544) while Tetris stacks to y=192, then climb & escape!
         {"Kraid S(0,0) SafeCol2",  3,  524,  540,  540,  575,  530,  567,  220,    0,  550,  580,  40, 12, 6, WP_BEAM,          0},
@@ -769,7 +770,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Kraid S(0,0) BackCol9",  3,  524,  540,  540,  575,  530,  567,  400,  350,  550,  580,  40, 12, 6, WP_BEAM,          0},
         {"Kraid S(0,0) Wait850",   3,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 100,  1, 4, WP_WAIT_FIRST_SPIKE, 7},
         {"Kraid S(0,0) OverCol6",  3,  380,  300,  446,  415,  420,  330,  360,  240,  550,  580,  55, 16, 6, WP_BEAM,          0},
-        {"Kraid S(0,0) ToCol0",    3,  230,  360,  252,  415,  240,  407,  220,  280,  460,  580,  50, 16, 6, WP_BEAM,          0},
+        {"Kraid S(0,0) ToCol0",    3,  230,  360,  252,  415,  240,  390,  220,  200,  460,  580,  50, 32, 6, WP_BEAM,          0},
         {"Kraid S(0,0) HugLeft",   3,  230,  360,  244,  415,  236,  407,  220,  340,  260,  430,  10, 12, 6, WP_BEAM,          0},
         {"Kraid S(0,0) Wait1760",  3,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 200,  1, 4, WP_WAIT_FIRST_SPIKE, 8},
         {"Kraid S(0,0) Climb1R",   3,  460,  310,  505,  350,  485,  343,  220,  260,  520,  450,  40, 16, 6, WP_BEAM,          0},
@@ -834,15 +835,16 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         // 23c. rMegaman S(2,1): wait on ledge for movingPlatform (00225927) -> ride left -> cross lower platforms -> Hammer -> warp (2400,960) -> rBowserBoss (room 10)
         {"Mega S(2,1) LedgeR",     1, 2310,  710, 2365,  732, 2335,  725, 2290,  610, 2375,  740,  40, 16, 6, WP_BEAM,          0},
         {"Mega S(2,1) WaitP1",     1,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 120,  1, 4, WP_WAIT_FIRST_SPIKE, 10},
-        {"Mega S(2,1) TopL",       1, 1790,  700, 1890,  890, 1830,  780, 1760,  620, 2380,  900, 120, 24, 6, WP_BEAM,          0},
+        {"Mega S(2,1) TopL",       1, 1790,  700, 1890,  890, 1830,  780, 1760,  620, 2380,  820, 120, 48, 6, WP_BEAM,          1},
         {"Mega S(2,1) LowL",       1, 1790,  980, 1920, 1080, 1860, 1030, 1760,  660, 2000, 1140,  80, 24, 6, WP_BEAM,          0},
         {"Mega S(2,1) LowM",       1, 2040,  960, 2220, 1080, 2140, 1030, 1780,  920, 2260, 1140, 100, 24, 6, WP_BEAM,          0},
         {"Enter rBowserBoss",     10,    0,    0, 1600,  608, 2400,  990, 2020,  900, 2420, 1140, 100, 24, 6, WP_BEAM,          0},
         // 24. Bowser Boss fight (handed off to BossRushBot -> warps to rBowserBoss (832,496) with ORB_BOWSER)
-        {"Bowser Defeated",       10,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_BOSS_BOT,      ORB_BOWSER},
+        {"Bowser Defeated",       10,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 3000, 1, 4, WP_BOSS_BOT,      ORB_BOWSER},
         // 25a. rBowserBoss exit corridor (FallingCeiling) -> warp (1600,448) -> rFactoryOutskirts (850,3508)
-        {"Bowser Exit Past1120",  10, 1152,  365, 1240,  510, 1180,  395,  810,  220, 1260,  530, 100, 36, 3, WP_BEAM,          0},
-        {"Bowser Exit Out",        6,    0,    0, 4800, 3648, 1600,  395, 1130,  260, 1620,  560, 120, 36, 3, WP_BEAM,          0},
+        {"Bowser Exit Past1120",  10, 1152,  365, 1240,  450, 1180,  395,  810,  220, 1260,  530, 100, 64, 3, WP_BEAM,          0},
+        {"Bowser Exit Over1440",  10, 1455,  340, 1520,  460, 1470,  395, 1130,  260, 1540,  560, 130, 64, 3, WP_BEAM,          0},
+        {"Bowser Exit Out",        6,    0,    0, 4800, 3648, 1600,  395, 1420,  260, 1620,  560,  60, 24, 3, WP_BEAM,          0},
         // 25b. rFactoryOutskirts (850,3508): climb col 1 S(1,5) -> S(1,4) -> S(1,3) -> S(1,2) -> S(1,1) -> S(2,1) -> S(3,1) -> rGuyEntrance (room 8)
         {"Out S(1,5) Clear",       6, 1005, 3440, 1080, 3515, 1030, 3500,  820, 3420, 1120, 3530,  40,  8, 6, WP_BEAM,          0},
         {"Out S(1,5) Pad0",        6,  900, 3405,  984, 3422,  955, 3415,  820, 3340, 1260, 3530,  50, 10, 6, WP_BEAM,          0},
@@ -855,7 +857,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Out S(1,4) Ledge91",     6, 1344, 2850, 1408, 2910, 1375, 2900, 1300, 2810, 1520, 3020,  40, 10, 6, WP_BEAM,          0},
         {"Out S(1,4) Ledge89",     6, 1248, 2780, 1340, 2846, 1280, 2835, 1220, 2740, 1440, 2930,  40, 10, 6, WP_BEAM,          0},
         {"Out S(1,4) Step1",       6, 1050, 2740, 1160, 2814, 1100, 2785,  820, 2660, 1360, 2920,  60, 14, 6, WP_BEAM,          0},
-        {"Out S(1,4) Step2",       6,  850, 2650,  910, 2718,  880, 2690,  800, 2560, 1200, 2830,  60, 16, 6, WP_BEAM,          0},
+        {"Out S(1,4) Step2",       6,  850, 2650,  910, 2718,  880, 2690,  800, 2560, 1200, 2830,  60, 24, 6, WP_BEAM,          3},
         {"Out S(1,4) Step3",       6,  985, 2550, 1095, 2622, 1040, 2595,  800, 2460, 1260, 2730,  60, 16, 6, WP_BEAM,          0},
         {"Out S(1,4) Step4",       6, 1115, 2420, 1235, 2494, 1175, 2470,  800, 2340, 1260, 2630,  60, 16, 6, WP_BEAM,          0},
         {"Out S(1,4) TopR",        6, 1255, 2320, 1380, 2398, 1300, 2375, 1080, 2240, 1420, 2510,  60, 16, 6, WP_BEAM,          0},
@@ -867,8 +869,8 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Out S(1,3) Pad63R",      6, 1425, 1950, 1480, 2014, 1460, 1995, 1400, 1900, 1610, 2130,  50, 14, 6, WP_BEAM,          0},
         {"Out S(1,3) Pad63L",      6, 1250, 1950, 1305, 2014, 1275, 1995, 1220, 1900, 1500, 2040,  60, 16, 6, WP_BEAM,          0},
         {"Out S(1,3) TopL",        6, 1020, 1820, 1180, 1886, 1080, 1870,  900, 1760, 1420, 2050,  70, 14, 6, WP_BEAM,          0},
-        {"Out S(1,3) Ride59",      6, 1055, 1935, 1105, 1975, 1070, 1950, 1040, 1850, 1220, 2000,  40, 10, 6, WP_BEAM,          0},
-        {"Out S(1,3) Plat59",      6,  925, 1825,  990, 1885,  955, 1865,  820, 1780, 1120, 2040,  60, 18, 6, WP_BEAM,          0},
+        {"Out S(1,3) Ride59",      6, 1055, 1902, 1105, 1945, 1070, 1915, 1040, 1850, 1220, 2000,  50, 24, 4, WP_BEAM,          2},
+        {"Out S(1,3) Plat59",      6,  925, 1825,  990, 1885,  955, 1885,  820, 1780, 1120, 2040,  80, 36, 4, WP_BEAM,          0},
         {"Out S(1,3)->S(1,2)",     6,  880, 1680,  985, 1758,  940, 1730,  800, 1640, 1080, 1960,  70, 16, 6, WP_BEAM,          0},
         {"Out S(1,2) HitPR",       6,  928, 1750,  975, 1770,  945, 1762,  900, 1680, 1000, 1800,  30, 12, 6, WP_SHOOT_BEAM,   11},
         {"Out S(1,2) Plat33",      6, 1058, 1620, 1086, 1768, 1068, 1645,  900, 1580, 1110, 1800,  60, 16, 6, WP_BEAM,          0},
@@ -893,10 +895,10 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Out2 S(2,1) Step1",      6, 1780,  945, 1875,  990, 1835,  978, 1580,  910, 1890, 1130,  60, 16, 6, WP_BEAM,          0},
         {"Out2 S(2,1) Under",      6, 1965, 1085, 2012, 1148, 1995, 1120, 1770,  930, 2040, 1160,  60, 16, 6, WP_BEAM,          0},
         {"Out2 S(2,1) ClimbMid",   6, 2015,  880, 2080,  955, 2048,  910, 1940,  840, 2110, 1160,  60, 16, 6, WP_SHOOT_BEAM,    2},
-        {"Out2 S(2,1) LedgeL",     6, 1984,  875, 2045,  890, 2010,  887, 1970,  820, 2110, 1030,  50, 16, 4, WP_BEAM,          0},
-        {"Out2 S(2,1) OverTop",    6, 1984,  730, 2045,  766, 2010,  750, 1970,  725, 2060,  900,  40, 12, 6, WP_SHOOT_BEAM,    0},
-        {"Out2 S(2,1) TopR",       6, 2178,  730, 2238,  810, 2208,  760, 1970,  725, 2245,  900,  50, 14, 4, WP_BEAM,          0},
-        {"Out2 S(2,1) DropGap",    6, 2190, 1058, 2245, 1085, 2210, 1072, 2110,  730, 2260, 1100,  60, 12, 6, WP_BEAM,          0},
+        {"Out2 S(2,1) LedgeL",     6, 1984,  875, 2045,  890, 2010,  887, 1970,  820, 2110, 1030,  50, 20, 4, WP_BEAM,          3},
+        {"Out2 S(2,1) OverTop",    6, 2032,  730, 2090,  762, 2060,  759, 1970,  725, 2120,  900,  60, 24, 6, WP_SHOOT_BEAM,    2},
+        {"Out2 S(2,1) TopR",       6, 2206,  835, 2238,  910, 2224,  760, 1970,  725, 2245,  920,  80, 32, 6, WP_SHOOT_BEAM,    0},
+        {"Out2 S(2,1) DropGap",    6, 2205, 1058, 2260, 1085, 2224, 1072, 2110,  730, 2265, 1140,  80, 48, 3, WP_BEAM,          0},
         {"Out2 S(2,1)->S(3,1)",    6, 2405, 1040, 2560, 1086, 2460, 1066, 2135, 1020, 2600, 1100,  60, 12, 6, WP_BEAM,          0},
         {"Out2 PostDrac Shaft",    6, 2740, 1000, 2860, 1086, 2800, 1070, 2390,  980, 2900, 1095,  60, 12, 6, WP_BEAM,          0},
         {"Out2 PostDrac Top",      6, 3000,  580, 3190,  800, 3100,  640, 2720,  520, 3210, 1100,  80, 14, 6, WP_BEAM,          0},
@@ -1031,7 +1033,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Road WaitCart2",         9,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 300,  1, 4, WP_WAIT_FIRST_SPIKE, 12},
         {"Road BoardCart2",        9, 14980, 458, 15350, 478, 15120, 471, 14950, 320, 15400, 520,  60, 16, 4, WP_BEAM,          3},
         {"Road RideHyper",         9,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_WAIT_FIRST_SPIKE, 14},
-        {"Road x=23200",           9, 23100, 340, 23300, 512, 23200, 420, 22500, 100, 23350, 540, 160, 16, 6, WP_BEAM,          0},
+        {"Road x=23200",           9, 23005, 340, 23060, 512, 23020, 480, 22500, 100, 23100, 540, 160, 16, 6, WP_BEAM,          0},
         {"Mecha Dragon Defeated", 14,    0,    0,  3200, 2432,    0,   0,     0,   0,     0,   0, 6000, 1, 1, WP_BOSS_BOT,      ORB_DRAGON},
         // 30. rGuyFortress1 (room 14, 2400x608): floor fires -> LongForm -> yellowallL -> L/R shaft -> rGuyLabyrinth (room 15)
         {"Fort1 MidFloor",        14,  448,  420,   478,  512,  464, 495,    0, 240,   520, 560, 120, 24, 4, WP_BEAM,          0},
@@ -1056,7 +1058,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Lab DropEast",          15, 1720,  440,  1870,  590, 1744, 560, 1700, 110,  1900, 620, 120, 20, 4, WP_BEAM,          0},
         {"Lab West1",             15, 1495,  520,  1560,  600, 1520, 560, 1470, 420,  1860, 620, 100, 20, 4, WP_BEAM,          0},
         {"Lab Up1Land",           15, 1480,  380,  1545,  444, 1512, 435, 1460, 350,  1600, 600, 100, 24, 4, WP_BEAM,          0},
-        {"Lab West2",             15, 1240,  380,  1310,  475, 1264, 432, 1210, 350,  1560, 520, 120, 20, 4, WP_BEAM,          0},
+        {"Lab West2Drop",         15, 1240,  380,  1275,  475, 1264, 432, 1210, 350,  1560, 520, 120, 20, 4, WP_BEAM,          0},
         {"Lab Mid1Land",          15, 1300,  590,  1400,  668, 1340, 640, 1210, 390,  1480, 695, 100, 20, 4, WP_BEAM,          0},
         {"Lab Mid2",              15, 1500,  710,  1640,  790, 1616, 752, 1270, 580,  1680, 820, 120, 20, 4, WP_BEAM,          0},
         {"Lab Corridor",          15, 1880,  810,  1960,  910, 1936, 880, 1500, 710,  1990, 950, 120, 20, 4, WP_BEAM,          0},
@@ -1086,10 +1088,10 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Fort2 S3 Gradius",      16,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0, 300,  1, 4, WP_WAIT_FIRST_SPIKE, 17},
         {"Fort2 S3 Drop",         16, 2390,  580,  2460,  710, 2416, 650, 2380, 240,  2680, 740, 120, 20, 4, WP_BEAM,          0},
         {"Fort2 S31 Mid",         16, 2670,  660,  2840,  810, 2740, 740, 2390, 600,  2880, 840, 100, 20, 4, WP_BEAM,          0},
-        {"Fort2 S31 Over",        16, 2895,  900,  2938, 1035, 2918, 975, 2560, 680,  2960,1115, 140, 24, 4, WP_BEAM,          0},
+        {"Fort2 S31 OverDj",      16, 2895,  900,  2938, 1035, 2918, 975, 2560, 680,  2960,1115, 140, 24, 4, WP_BEAM,          2},
         {"Fort2 S31 Under2",      16, 2980, 1050,  3100, 1115, 3040,1085, 2885, 900,  3130,1122, 120, 24, 4, WP_BEAM,          0},
         {"Fort2 S31 Right",       16, 2980,  950,  3125, 1025, 3040,1000, 2940, 900,  3160,1122, 120, 24, 4, WP_BEAM,          0},
-        {"Fort2 S31 Climb",       16, 3140,  615,  3240,  700, 3200, 660, 2920, 608,  3260,1130, 220, 28, 4, WP_BEAM,          0},
+        {"Fort2 S31 Climb",       16, 3140,  615,  3240,  700, 3200, 660, 2920, 608,  3260,1130, 220, 48, 4, WP_BEAM,          0},
         {"Fort2 S41 Exit",        16, 3960,  940,  4060, 1055, 4020,1020, 3140, 610,  4120,1155, 160, 20, 4, WP_BEAM,          0},
         {"Fort2 S51 Gap",         16, 4490,  940,  4575, 1090, 4528, 990, 3960, 840,  4650,1150, 180, 24, 4, WP_BEAM,          0},
         {"Fort2 S52 Fort3",       16, 4412, 1630,  4455, 1666, 4432,1655, 4390, 940,  4580,1750, 120, 20, 4, WP_BEAM,          0},
@@ -1111,10 +1113,10 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Tower Jump1920",        17,   45, 1860,    88, 1915,   64,1911,   32,1850,   260,2050, 140, 24, 4, WP_BEAM,          0},
         {"Tower Jump1792",        17,  224, 1730,   252, 1788,  240,1783,   32,1720,   260,1920, 140, 24, 4, WP_BEAM,          0},
         {"Tower Mid1",            17,  105, 1505,   148, 1560,  128,1535,   32,1495,   260,1795, 220, 24, 4, WP_BEAM,          0},
-        {"Tower Mid2",            17,  192, 1345,   220, 1405,  208,1380,   32,1335,   260,1570, 200, 24, 4, WP_BEAM,          0},
-        {"Tower Jump1344",        17,  460, 1290,   505, 1340,  480,1335,  190,1270,   540,1410, 160, 24, 4, WP_BEAM,          0},
+        {"Tower Mid2Dj",          17,  192, 1345,   220, 1405,  208,1380,   32,1335,   260,1570, 200, 24, 4, WP_BEAM,          2},
+        {"Tower Jump1344",        17,  460, 1290,   505, 1340,  480,1335,  190,1270,   540,1450, 160, 24, 4, WP_BEAM,          0},
         {"Tower Land1152",        17,  360, 1085,   412, 1143,  390,1140,  350,1080,   540,1350, 160, 24, 4, WP_BEAM,          0},
-        {"Tower Left1152",        17,   36, 1080,    80, 1148,   48,1143,   32,1060,   530,1165, 180, 20, 4, WP_BEAM,          0},
+        {"Tower Left1152",        17,   36,  860,    80, 1148,   48, 980,   32, 840,   530,1200, 180, 32, 4, WP_BEAM,          0},
         {"Tower HighAscent",      17,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0,  600, 1, 4, WP_WAIT_FIRST_SPIKE, 25},
         {"Tower TopAlcove",       17,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0,  800, 1, 4, WP_WAIT_FIRST_SPIKE, 22},
         {"Tower PassPlat",        17,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0,  120, 1, 4, WP_WAIT_FIRST_SPIKE, 26},

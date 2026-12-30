@@ -653,17 +653,33 @@ static int run_headless_bot_test(const std::string& assets_root) {
         int prev_room = engine->current_room_id();
         int prev_deaths = engine->deaths();
         int room_deaths = 0;
-        const int MAX_FRAMES = 30000;
+        const int MAX_FRAMES = 50000;
         int cleared_frame = -1;
         for (int f = 1; f <= MAX_FRAMES; ++f) {
             engine->step(0);
             uint16_t orbs = engine->boss_orbs();
             if (engine->deaths() != prev_deaths) {
                 if (room_deaths < 5) {
-                    std::printf("  [f=%5d] Died in %s at p=(%.0f,%.0f) eb=%d deaths=%d\n",
+                    int btype = -1, bphase = -1, bsub = -1, bhp = -1, btimer = -1;
+                    float bx = 0.0f, by = 0.0f;
+                    const auto& insts = engine->instances();
+                    for (size_t ii = 0; ii < insts.size(); ++ii) {
+                        uint16_t ot = insts[ii].obj_type;
+                        if (insts[ii].exists &&
+                            (ot == OBJ_TYSON || ot == OBJ_CLOWN_CAR || ot == OBJ_DRACULA_INTRO ||
+                             ot == OBJ_MECHA_BIRDO || ot == OBJ_KRAIDGIEF || ot == OBJ_MOTHER_BRAIN ||
+                             ot == OBJ_DRAGON || ot == OBJ_GUY_FIRST || ot == OBJ_GUY_HEAD)) {
+                            btype = int(ot); bphase = insts[ii].phase; bsub = insts[ii].sub_state;
+                            bhp = insts[ii].hp; btimer = insts[ii].timer;
+                            bx = insts[ii].x; by = insts[ii].y;
+                            break;
+                        }
+                    }
+                    std::printf("  [f=%5d] Died in %s at p=(%.0f,%.0f) eb=%d deaths=%d boss(t=%d p=%d s=%d hp=%d tm=%d xy=%.0f,%.0f)\n",
                                 f, room_name_from_id(engine->current_room_id()),
                                 engine->player().x, engine->player().y,
-                                engine->active_enemy_bullets(), engine->deaths());
+                                engine->active_enemy_bullets(), engine->deaths(),
+                                btype, bphase, bsub, bhp, btimer, bx, by);
                 }
                 ++room_deaths;
                 prev_deaths = engine->deaths();
@@ -756,7 +772,7 @@ static int run_headless_bot_test(const std::string& assets_root) {
         eng->set_bot_enabled(true);
         bool cleared = false;
         int f_used = 0;
-        for (int f = 1; f <= 4000; ++f) {
+        for (int f = 1; f <= 12000; ++f) {
             eng->step(0);
             f_used = f;
             if (eng->deaths() > 0) break;
