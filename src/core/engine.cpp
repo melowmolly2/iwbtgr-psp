@@ -708,6 +708,62 @@ void GameEngine::reset_room_instances() {
             inst.flags |= FLAG_PLATFORM;
             inst.active = false;
         }
+        if ((current_room_id_ == 14 || current_room_id_ == 16) &&
+            (inst.flags & FLAG_KILLER) && !(inst.flags & FLAG_VISIBLE) && inst.y < 590.0f) {
+            // Fire / FireOnce / FireShort / FireSometimes start hidden & non-lethal until FireChalice shatters
+            inst.flags &= ~FLAG_KILLER;
+            inst.active = false;
+            inst.sub_state = 99;
+            inst.timer = 0;
+        }
+        if (current_room_id_ == 15 || current_room_id_ == 16) {
+            // FireSometimesPermanent (FireSometimesPermanent.gml): sprFireMarker @ 0.30/step (18 frames = 60-step cycle;
+            // frames 0..4 and 13..17 are empty/non-lethal, frames 5..12 = steps 17..42 are lethal)
+            bool is_fsp = false;
+            if (current_room_id_ == 15) {
+                static const uint32_t kLabFsp[] = {
+                    0x0034FA06u, 0x001FAAD4u, 0x003F15FFu, 0x002BDFA2u, 0x0016A76Bu, 0x000A8FD6u,
+                    0x003FA7C5u, 0x001E828Cu, 0x0021E999u, 0x001F921Fu, 0x003177E6u, 0x002307B2u,
+                    0x003F9D12u, 0x0023FBC0u, 0x003C1839u, 0x002E2F14u
+                };
+                for (size_t k = 0; k < sizeof(kLabFsp) / sizeof(kLabFsp[0]); ++k) {
+                    if (inst.hex_id == kLabFsp[k]) { is_fsp = true; break; }
+                }
+            } else {
+                static const uint32_t kFort2Fsp[] = {
+                    0x00064844u, 0x002DF153u, 0x002159BCu, 0x002BD5C5u, 0x001611FAu, 0x00302768u,
+                    0x0037D74Eu, 0x0009F0E4u, 0x001CC277u, 0x00260F64u, 0x003340EFu, 0x0037E699u,
+                    0x00399A90u, 0x0031FEB4u, 0x00136B3Du, 0x0026FBC1u, 0x001356EFu, 0x002BC59Au,
+                    0x00266AABu, 0x00394CA2u, 0x0013C3D9u, 0x0016B32Au
+                };
+                for (size_t k = 0; k < sizeof(kFort2Fsp) / sizeof(kFort2Fsp[0]); ++k) {
+                    if (inst.hex_id == kFort2Fsp[k]) { is_fsp = true; break; }
+                }
+            }
+            if (is_fsp) {
+                if (spr_fire_marker_ >= 0) inst.sprite_id = int16_t(spr_fire_marker_);
+                inst.image_speed = 0.3f;
+                inst.image_index = 0.0f;
+                inst.sub_state = 97;
+                inst.timer = 0;
+                inst.flags &= ~FLAG_KILLER;
+            }
+        }
+        if (current_room_id_ == 16 && inst.hex_id == 0x00066F3Cu) {
+            // VicViper (VicViper.gml): Gradius ship in S(3,0)
+            inst.xscale = 3.0f;
+            inst.yscale = 3.0f;
+            inst.active = false;
+            inst.sub_state = 0;
+            inst.timer = 0;
+        }
+        if (current_room_id_ == 16 && inst.hex_id == 0x0002F84Du) {
+            // GradiusBoss (GradiusBoss.gml): 10-HP turret boss that opens S(3,0) floor on death
+            if (spr_turret_ >= 0) inst.sprite_id = int16_t(spr_turret_);
+            inst.hp = 10;
+            inst.active = false;
+            inst.timer = 0;
+        }
         if (inst.obj_type == OBJ_GRABBY) {
             inst.flags &= ~FLAG_VISIBLE;
             inst.image_speed = 0.0f;
@@ -2251,6 +2307,34 @@ void GameEngine::step_bullets() {
                         inst.image_index = inst.sub_state ? 0.0f : 1.0f;
                     }
                 }
+            } else if (current_room_id_ == 16 && inst.hex_id == 0x0002F84Du && inst.active) {
+                // GradiusBoss hit by player/VicViper bullet
+                if (std::fabs(b.x - inst.x) < 36.0f && std::fabs(b.y - inst.y) < 36.0f) {
+                    b.active = false;
+                    --inst.hp;
+                    plat_play_sfx("hit");
+                    if (inst.hp <= 0) {
+                        inst.exists = false;
+                        inst.active = false;
+                        plat_play_sfx("vichit");
+                        for (size_t di = 0; di < instances_.size(); ++di) {
+                            RuntimeInstance& d = instances_[di];
+                            if (!d.exists) continue;
+                            if (d.obj_type == OBJ_BLOCK_TRAP_DESTRUCTIBLE &&
+                                d.x < 2500.0f && d.y >= 460.0f && d.y <= 600.0f) {
+                                destroy_instance(d);
+                            } else if (d.hex_id == 0x00066F3Cu) {
+                                d.sub_state = 2;
+                                d.flags |= FLAG_PLATFORM;
+                                if (player_.alive) {
+                                    player_.y = d.y - 24.0f;
+                                    player_.vspeed = 0.0f;
+                                    player_.djump = true;
+                                }
+                            }
+                        }
+                    }
+                }
             } else if ((inst.obj_type == OBJ_TYSON || inst.obj_type == OBJ_DRACULA_INTRO ||
                         inst.obj_type == OBJ_MECHA_BIRDO || inst.obj_type == OBJ_CLOWN_CAR ||
                         inst.obj_type == OBJ_KRAIDGIEF || inst.obj_type == OBJ_GUY_FIRST ||
@@ -2552,7 +2636,9 @@ void GameEngine::step_instances() {
                     CollBody pb_next = {inst.x + inst.hspeed, inst.y, inst.xscale, inst.yscale, psid, 0};
                     for (size_t j = 0; j < instances_.size(); ++j) {
                         const RuntimeInstance& b = instances_[j];
-                        if (!b.exists || !(b.flags & FLAG_SOLID) || b.sprite_id < 0 || j == i) continue;
+                        bool is_fort_blocker = (current_room_id_ == 16 && inst.obj_type == OBJ_LONG_FORM &&
+                                                b.obj_type == OBJ_FALLING_FORT && !b.active && b.y >= 1600.0f);
+                        if (!b.exists || (!(b.flags & FLAG_SOLID) && !is_fort_blocker) || b.sprite_id < 0 || j == i) continue;
                         CollBody bb = {b.x, b.y, b.xscale, b.yscale, (b.mask_id >= 0) ? b.mask_id : b.sprite_id, 0};
                         if (bodies_collide(assets_, pb_next, bb)) {
                             inst.hspeed = -inst.hspeed;
@@ -2648,6 +2734,158 @@ void GameEngine::step_instances() {
                     player_.djump = true;
                 }
             }
+        }
+
+        // FireChalice (FireChalice.gml) in rGuyFortress1 (room 14): falls on trigger, shatters at floor & lights Fire*
+        if (current_room_id_ == 14 && inst.obj_type == OBJ_FIRE_CHALICE) {
+            if (inst.active && inst.vspeed == 0.0f) inst.vspeed = 6.25f;
+            if (inst.y >= 480.0f || (player_.alive && player_.x > 800.0f)) {
+                plat_play_sfx("shatter");
+                for (size_t j = 0; j < instances_.size(); ++j) {
+                    RuntimeInstance& f = instances_[j];
+                    if (!f.exists || f.sub_state != 99 || f.active) continue;
+                    if (f.y >= 440.0f && f.y <= 490.0f && f.x <= 768.0f) {
+                        f.active = true;
+                        f.flags |= FLAG_VISIBLE;
+                        f.sub_state = 98; // igniting (sprFireMarker frames 0..7)
+                        f.timer = 20;     // 20 frames before flame becomes lethal
+                    }
+                }
+                inst.exists = false;
+            }
+        }
+        if (current_room_id_ == 14 && inst.sub_state == 98 && inst.timer > 0) {
+            if (--inst.timer == 0) {
+                inst.flags |= FLAG_KILLER;
+                inst.sub_state = 99;
+                if (inst.hex_id == 0x00247484u || inst.hex_id == 0x000B48CEu || inst.hex_id == 0x001EB605u ||
+                    inst.hex_id == 0x00121E7Eu || inst.hex_id == 0x003EF8EFu || inst.hex_id == 0x000AA3E8u ||
+                    inst.hex_id == 0x0018AA6Bu || inst.hex_id == 0x000C1FBFu) {
+                    inst.timer = 40; // FireOnce burns out cleanly
+                }
+            }
+        } else if (current_room_id_ == 14 && inst.sub_state == 99 && inst.timer > 0) {
+            if (--inst.timer == 0) inst.exists = false;
+        }
+        // FireSometimesPermanent cycle in rGuyLabyrinth (15) & rGuyFortress2 (16)
+        if ((current_room_id_ == 15 || current_room_id_ == 16) && inst.sub_state == 97) {
+            int phase = inst.timer % 60;
+            if (phase >= 17 && phase < 43) {
+                inst.flags |= (FLAG_KILLER | FLAG_VISIBLE);
+            } else {
+                inst.flags &= ~FLAG_KILLER;
+            }
+            ++inst.timer;
+        }
+        // ArkaPlatform (0x002B0422) + ArkaBall (0x002AD6C7) in rGuyFortress2 S(2,0)
+        if (current_room_id_ == 16 && inst.hex_id == 0x002B0422u) {
+            bool act = (player_.alive && player_.x > 1728.0f && player_.x < 2336.0f && player_.y > 200.0f);
+            inst.active = act;
+            if (act) {
+                float px = player_.x;
+                if (px < 1776.0f) px = 1776.0f;
+                if (px > 2288.0f) px = 2288.0f;
+                inst.x = px;
+            }
+        }
+        if (current_room_id_ == 16 && inst.hex_id == 0x002AD6C7u) {
+            const RuntimeInstance* plat = nullptr;
+            for (size_t pi = 0; pi < instances_.size(); ++pi) {
+                if (instances_[pi].exists && instances_[pi].hex_id == 0x002B0422u) {
+                    plat = &instances_[pi];
+                    break;
+                }
+            }
+            if (plat && plat->active && inst.hspeed == 0.0f && inst.vspeed == 0.0f) {
+                inst.hspeed = 2.65f;
+                inst.vspeed = -2.65f;
+            }
+            if (inst.hspeed != 0.0f || inst.vspeed != 0.0f) {
+                if (inst.x < 1740.0f) { inst.x = 1740.0f; inst.hspeed = std::fabs(inst.hspeed); }
+                if (inst.x > 2324.0f) { inst.x = 2324.0f; inst.hspeed = -std::fabs(inst.hspeed); }
+                if (inst.y < 44.0f) { inst.y = 44.0f; inst.vspeed = std::fabs(inst.vspeed); }
+                if (inst.y > 500.0f) { inst.y = 500.0f; inst.vspeed = -std::fabs(inst.vspeed); }
+                if (plat && inst.vspeed > 0.0f &&
+                    std::fabs(inst.x - plat->x) < 52.0f && std::fabs(inst.y - plat->y) < 22.0f) {
+                    float spd = std::sqrt(inst.hspeed * inst.hspeed + inst.vspeed * inst.vspeed);
+                    if (spd < 3.75f) spd = 3.75f;
+                    if (spd > 8.0f) spd = 8.0f;
+                    float dx = (inst.x - plat->x) / 52.0f;
+                    if (dx < -0.85f) dx = -0.85f;
+                    if (dx > 0.85f) dx = 0.85f;
+                    inst.hspeed = dx * spd;
+                    inst.vspeed = -std::sqrt(std::max(1.0f, spd * spd - inst.hspeed * inst.hspeed));
+                    plat_play_sfx("hit");
+                }
+                bool right_blocked = false;
+                bool hit_one = false;
+                for (size_t bi = 0; bi < instances_.size(); ++bi) {
+                    RuntimeInstance& b = instances_[bi];
+                    if (!b.exists || !(b.flags & FLAG_SOLID)) continue;
+                    if (b.x < 1720.0f || b.x > 2336.0f || b.y < 90.0f || b.y > 300.0f) continue;
+                    float bw = 64.0f;
+                    float bh = 32.0f;
+                    if (!hit_one && inst.x + 12.0f > b.x && inst.x - 12.0f < b.x + bw &&
+                        inst.y + 12.0f > b.y && inst.y - 12.0f < b.y + bh) {
+                        b.exists = false;
+                        b.flags &= ~FLAG_SOLID;
+                        float cy = b.y + bh * 0.5f;
+                        if (std::fabs(inst.y - cy) <= bh * 0.5f) inst.hspeed = -inst.hspeed;
+                        else inst.vspeed = -inst.vspeed;
+                        plat_play_sfx("break");
+                        hit_one = true;
+                        continue;
+                    }
+                    if (b.x >= 2230.0f && b.x <= 2335.0f) right_blocked = true;
+                }
+                if (!right_blocked) inst.sub_state = 1;
+            }
+        }
+        // VicViper + GradiusBoss (rGuyFortress2 S(3,0))
+        if (current_room_id_ == 16 && inst.hex_id == 0x00066F3Cu) {
+            if (inst.sub_state == 0 && player_.alive &&
+                std::fabs(player_.x - inst.x) < 48.0f && std::fabs(player_.y - inst.y) < 40.0f) {
+                inst.active = true;
+                inst.sub_state = 1;
+                inst.timer = 0;
+                for (size_t gi = 0; gi < instances_.size(); ++gi) {
+                    if (instances_[gi].exists && instances_[gi].hex_id == 0x0002F84Du) {
+                        instances_[gi].active = true;
+                        instances_[gi].hp = 10;
+                        instances_[gi].x = 3240.0f;
+                        instances_[gi].y = 312.0f;
+                        instances_[gi].hspeed = -3.0f;
+                        instances_[gi].timer = 0;
+                    }
+                }
+            } else if (inst.sub_state == 1 && player_.alive) {
+                float dx = ((buttons_ & BTN_RIGHT) ? 4.0f : 0.0f) - ((buttons_ & BTN_LEFT) ? 4.0f : 0.0f);
+                float dy = ((buttons_ & BTN_DOWN) ? 4.0f : 0.0f) - ((buttons_ & BTN_UP) ? 4.0f : 0.0f);
+                inst.x += dx;
+                inst.y += dy;
+                if (inst.x < 2456.0f) inst.x = 2456.0f;
+                if (inst.x > 3120.0f) inst.x = 3120.0f;
+                if (inst.y < 56.0f) inst.y = 56.0f;
+                if (inst.y > 496.0f) inst.y = 496.0f;
+                player_.x = inst.x;
+                player_.y = inst.y;
+                player_.hspeed = 0.0f;
+                player_.vspeed = 0.0f;
+                player_.xscale = 1.0f;
+                player_.djump = true;
+            } else if (inst.sub_state == 2) {
+                float dx = inst.xstart - inst.x;
+                float dy = inst.ystart - inst.y;
+                if (std::fabs(dx) > 2.0f) inst.x += (dx > 0.0f ? 2.0f : -2.0f); else inst.x = inst.xstart;
+                if (std::fabs(dy) > 2.0f) inst.y += (dy > 0.0f ? 2.0f : -2.0f); else inst.y = inst.ystart;
+            }
+        }
+        if (current_room_id_ == 16 && inst.hex_id == 0x0002F84Du && inst.active) {
+            if (inst.x <= 2960.0f) {
+                inst.x = 2960.0f;
+                inst.hspeed = 0.0f;
+            }
+            ++inst.timer;
         }
 
         // Lonk (rZelda): patrol x=140..658 and sword-swing kill window
@@ -3379,8 +3617,8 @@ void GameEngine::step_instances() {
                     inst.vspeed = -1.0f;
                 }
             }
-            if (inst.active && inst.y <= 160.0f) {
-                inst.y = 160.0f;
+            if (inst.active && inst.y <= -64.0f) {
+                inst.y = -64.0f;
                 inst.vspeed = 0.0f;
             }
         }

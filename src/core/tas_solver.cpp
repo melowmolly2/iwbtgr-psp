@@ -373,6 +373,81 @@ static bool solve_wait_first_spike(GameEngine& eng, TasRunner& tas, const Solver
                 }
             }
         }
+        if (wp.target_orb == 21) {
+            // Ride LongForm (0x000C065D) across rGuyFortress2 S(5,2) into warp (4800, 1600) -> rGuyTower (room 17)
+            const RuntimeInstance* lf = eng.find_instance_by_hex(0x000C065Du);
+            if (lf && lf->exists) {
+                float tx = lf->x + 56.0f;
+                if (eng.player().x < tx - 3.0f) btn = BTN_RIGHT;
+                else if (eng.player().x > tx + 3.0f) btn = BTN_LEFT;
+                else btn = 0;
+            } else {
+                btn = BTN_RIGHT;
+            }
+        }
+        if (wp.target_orb == 23) {
+            // Ride AscentPlatform from y=2455 (col 12) up to y=2335
+            float tx = 384.0f;
+            if (eng.player().x < tx - 3.0f) btn = uint32_t(BTN_RIGHT);
+            else if (eng.player().x > tx + 3.0f) btn = uint32_t(BTN_LEFT);
+        }
+        if (wp.target_orb == 25) {
+            // Ride AscentPlatform from y=1143 (col 1) up to y=755 (col 4)
+            float py = eng.player().y;
+            float tx = (py > 848.0f) ? 48.0f : 144.0f;
+            if (eng.player().x < tx - 3.0f) btn = uint32_t(BTN_RIGHT);
+            else if (eng.player().x > tx + 3.0f) btn = uint32_t(BTN_LEFT);
+        }
+        if (wp.target_orb == 24) {
+            // Ride AscentPlatform from y=1785 (col 7) up to y=1395 (col 6)
+            float py = eng.player().y;
+            float tx = 240.0f;
+            if (py > 1648.0f) tx = 240.0f;
+            else if (py > 1520.0f) tx = 128.0f;
+            else if (py > 1424.0f) tx = 176.0f;
+            else tx = 208.0f;
+            if (eng.player().x < tx - 3.0f) btn = uint32_t(BTN_RIGHT);
+            else if (eng.player().x > tx + 3.0f) btn = uint32_t(BTN_LEFT);
+        }
+        if (wp.target_orb == 26) {
+            // Wait in the x=12 alcove (y=151) until AscentPlatform passes above y=110
+            float tx = 12.0f;
+            if (eng.player().x < tx - 2.0f) btn = uint32_t(BTN_RIGHT);
+            else if (eng.player().x > tx + 2.0f) btn = uint32_t(BTN_LEFT);
+        }
+        if (wp.target_orb == 22) {
+            // Ride AscentPlatform from y=755 up to the top alcove (x=12, y=151)
+            float py = eng.player().y;
+            float tx = 144.0f;
+            if (py > 595.0f) tx = 144.0f;
+            else if (py > 375.0f) tx = 240.0f;
+            else if (py > 151.0f) tx = 76.0f;
+            else tx = 12.0f;
+            if (eng.player().x < tx - 2.0f) btn = uint32_t(BTN_RIGHT);
+            else if (eng.player().x > tx + 2.0f) btn = uint32_t(BTN_LEFT);
+        }
+        if (wp.target_orb == 20) {
+            // Ride AscentPlatform in rGuyTower (room 17) from y=2976 up to y=2725 in col 16 (x=528)
+            float tx = 528.0f;
+            if (eng.player().x < tx - 3.0f) btn = uint32_t(BTN_RIGHT);
+            else if (eng.player().x > tx + 3.0f) btn = uint32_t(BTN_LEFT);
+        } else if (wp.target_orb == 19) {
+            // Track ArkaBall in rGuyFortress2 S(2,0) and bounce it toward x=2296 to clear the right chimney
+            const RuntimeInstance* ball = eng.find_instance_by_hex(0x002AD6C7u);
+            if (ball && ball->exists) {
+                float target_x = ball->x - 14.0f; // hit left-of-center to send ball rightward toward x=2300
+                if (ball->x > 2270.0f) target_x = ball->x; // bounce straight up the right chimney!
+                if (target_x < 1776.0f) target_x = 1776.0f;
+                if (target_x > 2288.0f) target_x = 2288.0f;
+                if (eng.player().x < target_x - 3.0f) btn = uint32_t(BTN_RIGHT);
+                else if (eng.player().x > target_x + 3.0f) btn = uint32_t(BTN_LEFT);
+            }
+        } else if (wp.target_orb == 17) {
+            // VicViper vs GradiusBoss in rGuyFortress2 S(3,0): hold y~312 and shoot right until VicViper victory
+            if (eng.player().y > 316.0f) btn |= uint32_t(BTN_UP);
+            else if (eng.player().y < 308.0f) btn |= uint32_t(BTN_DOWN);
+            if ((f % 4) == 0) btn |= uint32_t(BTN_SHOOT);
+        }
         eng.step(btn);
         tas.record_buttons(btn);
         if (!eng.player().alive || eng.game_over_active()) {
@@ -382,7 +457,35 @@ static bool solve_wait_first_spike(GameEngine& eng, TasRunner& tas, const Solver
         }
         const RuntimeInstance* sp = eng.find_instance_by_hex(0x0024B048u);
         bool done = false;
-        if (wp.target_orb == 14) {
+        if (wp.target_orb == 26) {
+            const RuntimeInstance* ap = eng.find_instance_by_hex(0x00105340u);
+            done = (ap && ap->exists && ap->y <= 110.0f);
+        } else if (wp.target_orb == 25) {
+            done = (eng.player().y <= 755.0f);
+        } else if (wp.target_orb == 24) {
+            done = (eng.player().y <= 1395.0f);
+        } else if (wp.target_orb == 23) {
+            done = (eng.player().y <= 2380.0f);
+        } else if (wp.target_orb == 22) {
+            done = (eng.player().y >= 148.0f && eng.player().y <= 154.0f && eng.player().x <= 18.0f);
+        } else if (wp.target_orb == 21) {
+            done = (eng.current_room_id() == 17);
+        } else if (wp.target_orb == 20) {
+            done = (eng.player().y <= 2725.0f);
+        } else if (wp.target_orb == 19) {
+            const RuntimeInstance* ball = eng.find_instance_by_hex(0x002AD6C7u);
+            done = (ball && ball->exists && ball->sub_state == 1);
+        } else if (wp.target_orb == 18) {
+            done = (eng.player().x >= 1340.0f);
+        } else if (wp.target_orb == 17) {
+            const RuntimeInstance* vic = eng.find_instance_by_hex(0x00066F3Cu);
+            done = (vic && vic->exists && vic->sub_state == 2);
+        } else if (wp.target_orb == 16) {
+            done = (eng.player().x >= 1310.0f);
+        } else if (wp.target_orb == 15) {
+            const RuntimeInstance* lf = eng.find_instance_by_hex(0x002D6DABu);
+            done = (lf && lf->exists && lf->x <= 1060.0f && lf->hspeed > 0.0f);
+        } else if (wp.target_orb == 14) {
             done = (eng.player().x >= 22600.0f);
         } else if (wp.target_orb == 13) {
             done = (eng.player().x >= 13850.0f);
@@ -930,6 +1033,99 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Road RideHyper",         9,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 900,  1, 4, WP_WAIT_FIRST_SPIKE, 14},
         {"Road x=23200",           9, 23100, 340, 23300, 512, 23200, 420, 22500, 100, 23350, 540, 160, 16, 6, WP_BEAM,          0},
         {"Mecha Dragon Defeated", 14,    0,    0,  3200, 2432,    0,   0,     0,   0,     0,   0, 6000, 1, 1, WP_BOSS_BOT,      ORB_DRAGON},
+        // 30. rGuyFortress1 (room 14, 2400x608): floor fires -> LongForm -> yellowallL -> L/R shaft -> rGuyLabyrinth (room 15)
+        {"Fort1 MidFloor",        14,  448,  420,   478,  512,  464, 495,    0, 240,   520, 560, 120, 24, 4, WP_BEAM,          0},
+        {"Fort1 Pit30",           14,  860,  400,   985,  544,  940, 380,  440, 280,  1000, 565, 160, 24, 4, WP_BEAM,          0},
+        {"Fort1 Over31",          14, 1015,  320,  1140,  446, 1060, 400,  840, 280,  1180, 560,  90, 20, 6, WP_BEAM,          0},
+        {"Fort1 WaitLF1",         14,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0, 400,  1, 4, WP_WAIT_FIRST_SPIKE, 15},
+        {"Fort1 BoardLF1",        14, 1024,  435,  1200,  454, 1090, 447,  980, 320,  1250, 480,  60, 16, 4, WP_BEAM,          3},
+        {"Fort1 RideLF1",         14,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0, 220,  1, 4, WP_WAIT_FIRST_SPIKE, 16},
+        {"Fort1 Stand43",         14, 1370,  425,  1412,  445, 1392, 439, 1280, 320,  1450, 565, 100, 20, 4, WP_BEAM,          3},
+        {"Fort1 UpHole43",        14, 1400,  310,  1470,  350, 1425, 343, 1340, 250,  1500, 455, 100, 24, 4, WP_BEAM,          3},
+        {"Fort1 TopBridge",       14, 1408,  150,  1550,  222, 1460, 215, 1280, 110,  1580, 360, 120, 24, 4, WP_BEAM,          3},
+        {"Fort1 BridgeEdge",      14, 1750,  150,  1810,  260, 1776, 215, 1400, 110,  1840, 320,  90, 20, 4, WP_BEAM,          0},
+        {"Fort1 DropY50",         14, 1628,  420,  1725,  550, 1660, 490, 1580, 140,  1840, 565, 120, 24, 4, WP_BEAM,          4},
+        {"Fort1 Step55",          14, 1745,  450,  1805,  540, 1776, 520, 1610, 410,  1850, 570,  90, 24, 4, WP_BEAM,          0},
+        {"Fort1 WallR",           14, 2275,  300,  2308,  545, 2295, 420, 1730, 340,  2320, 570, 200, 32, 4, WP_BEAM,          4},
+        {"Fort1 ShaftMid",        14, 2190,  260,  2308,  360, 2250, 300, 2140, 220,  2320, 570, 120, 24, 4, WP_BEAM,          0},
+        {"Fort1 ShaftL",          14, 2195,  140,  2265,  255, 2220, 200, 2140, 110,  2320, 420, 100, 24, 4, WP_BEAM,          0},
+        {"Fort1 TopPlat",         14, 2240,  130,  2380,  222, 2340, 200, 2160,  96,  2395, 420, 100, 20, 4, WP_BEAM,          0},
+        {"Fort1->Labyrinth",      15,    0,    0,  3200, 2432, 2400, 175, 2200,  96,  2410, 240,  80, 16, 6, WP_BEAM,          0},
+        // 31. rGuyLabyrinth (room 15, 3200x2432): gravity-aware BFS path from (816,144) to warp (2400,1632) -> rGuyFortress2 (room 16)
+        {"Lab TopRun",            15, 1810,  110,  1870,  220, 1840, 160,  780,  64,  1900, 250, 140, 20, 4, WP_BEAM,          0},
+        {"Lab DropEast",          15, 1720,  440,  1870,  590, 1744, 560, 1700, 110,  1900, 620, 120, 20, 4, WP_BEAM,          0},
+        {"Lab West1",             15, 1495,  520,  1560,  600, 1520, 560, 1470, 420,  1860, 620, 100, 20, 4, WP_BEAM,          0},
+        {"Lab Up1Land",           15, 1480,  380,  1545,  444, 1512, 435, 1460, 350,  1600, 600, 100, 24, 4, WP_BEAM,          0},
+        {"Lab West2",             15, 1240,  380,  1310,  475, 1264, 432, 1210, 350,  1560, 520, 120, 20, 4, WP_BEAM,          0},
+        {"Lab Mid1Land",          15, 1300,  590,  1400,  668, 1340, 640, 1210, 390,  1480, 695, 100, 20, 4, WP_BEAM,          0},
+        {"Lab Mid2",              15, 1500,  710,  1640,  790, 1616, 752, 1270, 580,  1680, 820, 120, 20, 4, WP_BEAM,          0},
+        {"Lab Corridor",          15, 1880,  810,  1960,  910, 1936, 880, 1500, 710,  1990, 950, 120, 20, 4, WP_BEAM,          0},
+        {"Lab Drop2",             15, 1915, 1190,  2090, 1270, 2064,1232, 1880, 810,  2120,1300, 120, 20, 4, WP_BEAM,          0},
+        {"Lab East2",             15, 2040, 1190,  2095, 1265, 2064,1232, 1910,1150,  2120,1300,  80, 20, 4, WP_BEAM,          0},
+        {"Lab Climb2",            15, 2140, 1030,  2310, 1120, 2288,1072, 2010,1010,  2340,1270, 150, 24, 4, WP_BEAM,          0},
+        {"Lab East3",             15, 2265, 1150,  2310, 1240, 2288,1200, 2120,1020,  2335,1270, 100, 20, 4, WP_BEAM,          0},
+        {"Lab PastFire",          15, 2170, 1160,  2204, 1245, 2188,1200, 2140,1130,  2330,1275,  80, 20, 4, WP_BEAM,          0},
+        {"Lab Drop3",             15, 2170, 1480,  2230, 1560, 2192,1520, 2140,1150,  2260,1590, 100, 20, 4, WP_BEAM,          0},
+        {"Lab West3",             15, 2075, 1600,  2130, 1685, 2096,1648, 2050,1480,  2240,1720, 100, 20, 4, WP_BEAM,          0},
+        {"Lab ExitHall",          15, 2310, 1600,  2390, 1690, 2360,1648, 2060,1580,  2410,1720, 120, 20, 4, WP_BEAM,          0},
+        {"Lab->Fort2",            16,    0,    0,  5600, 1824, 2410,1648, 2280,1580,  2440,1710,  80, 16, 6, WP_BEAM,          0},
+        // 32. rGuyFortress2 (room 16, 5600x1824): S(0,0)->S(1,0)->S(2,0)->S(3,0) VicViper->S(3,1)->S(4,1)->S(5,1)->S(5,2)->rGuyTower (17)
+        {"Fort2 S0 Wall",         16,  240,  260,   310,  515,  268, 460,    0, 200,   340, 540, 120, 24, 4, WP_BEAM,          0},
+        {"Fort2 S0 TopW",         16,  254,  265,   288,  284,  272, 279,  200, 150,   350, 540, 100, 24, 4, WP_BEAM,          3},
+        {"Fort2 S0 Mid",          16,  492,  240,   580,  490,  515, 340,  240, 160,   640, 530, 120, 24, 4, WP_BEAM,          0},
+        {"Fort2 S0 Exit",         16,  780,  250,   860,  345,  816, 320,  480, 200,   920, 530, 150, 24, 4, WP_BEAM,          0},
+        {"Fort2 S1 Board",        16, 1020,  434,  1365,  446, 1140, 439,  780, 220,  1380, 505, 220, 24, 4, WP_BEAM,          3},
+        {"Fort2 S1 Ride",         16,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0, 350,  1, 4, WP_WAIT_FIRST_SPIKE, 18},
+        {"Fort2 S1 PastW",        16, 1430,  430,  1535,  542, 1490, 460, 1300, 425,  1550, 545,  80, 20, 4, WP_BEAM,          0},
+        {"Fort2 S1 Exit",         16, 1580,  250,  1680,  345, 1620, 310, 1380, 140,  1720, 545, 160, 24, 4, WP_BEAM,          0},
+        {"Fort2 S2 Drop",         16, 1640,  450,  1780,  510, 1730, 490, 1580, 240,  1840, 535, 100, 20, 4, WP_BEAM,          0},
+        {"Fort2 S2 WallR",        16, 2280,  340,  2360,  512, 2325, 500, 1640, 320,  2380, 535, 160, 20, 4, WP_BEAM,          0},
+        {"Fort2 S2 Arka",         16,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0, 2500, 1, 4, WP_WAIT_FIRST_SPIKE, 19},
+        {"Fort2 S2 Exit",         16, 2405,   32,  2470,  110, 2430,  72, 1720,  24,  2490, 520, 220, 24, 4, WP_BEAM,          0},
+        {"Fort2 S3 VicViper",     16, 2555,  280,  2630,  345, 2592, 312, 2380,  24,  2700, 500, 140, 20, 4, WP_BEAM,          0},
+        {"Fort2 S3 Gradius",      16,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0, 300,  1, 4, WP_WAIT_FIRST_SPIKE, 17},
+        {"Fort2 S3 Drop",         16, 2390,  580,  2460,  710, 2416, 650, 2380, 240,  2680, 740, 120, 20, 4, WP_BEAM,          0},
+        {"Fort2 S31 Mid",         16, 2670,  660,  2840,  810, 2740, 740, 2390, 600,  2880, 840, 100, 20, 4, WP_BEAM,          0},
+        {"Fort2 S31 Over",        16, 2895,  900,  2938, 1035, 2918, 975, 2560, 680,  2960,1115, 140, 24, 4, WP_BEAM,          0},
+        {"Fort2 S31 Under2",      16, 2980, 1050,  3100, 1115, 3040,1085, 2885, 900,  3130,1122, 120, 24, 4, WP_BEAM,          0},
+        {"Fort2 S31 Right",       16, 2980,  950,  3125, 1025, 3040,1000, 2940, 900,  3160,1122, 120, 24, 4, WP_BEAM,          0},
+        {"Fort2 S31 Climb",       16, 3140,  615,  3240,  700, 3200, 660, 2920, 608,  3260,1130, 220, 28, 4, WP_BEAM,          0},
+        {"Fort2 S41 Exit",        16, 3960,  940,  4060, 1055, 4020,1020, 3140, 610,  4120,1155, 160, 20, 4, WP_BEAM,          0},
+        {"Fort2 S51 Gap",         16, 4490,  940,  4575, 1090, 4528, 990, 3960, 840,  4650,1150, 180, 24, 4, WP_BEAM,          0},
+        {"Fort2 S52 Fort3",       16, 4412, 1630,  4455, 1666, 4432,1655, 4390, 940,  4580,1750, 120, 20, 4, WP_BEAM,          0},
+        {"Fort2 S52 Fort2",       16, 4220, 1630,  4262, 1666, 4240,1655, 4180,1520,  4480,1750,  90, 20, 4, WP_BEAM,          0},
+        {"Fort2 S52 Fort1",       16, 4028, 1630,  4070, 1666, 4048,1655, 3980,1520,  4280,1750,  90, 20, 4, WP_BEAM,          0},
+        {"Fort2 S52 BoardLF",     16, 3950, 1664,  4022, 1672, 3990,1667, 3920,1540,  4120,1750, 100, 20, 4, WP_BEAM,          0},
+        {"Fort2->Tower",          17,    0,    0,  1600, 3040, 4800,1660, 3920,1540,  4840,1740, 500,  1, 4, WP_WAIT_FIRST_SPIKE, 21},
+        // 33. rGuyTower (room 17, 1600x3040): ride AscentPlatform from (0,2848) up to warp (800,384) -> rGuyBoss (room 18)
+        {"Tower Board",           17,   90, 2940,   145, 2975,  112,2967,    0,2750,   300,2990, 100, 20, 4, WP_BEAM,          3},
+        {"Tower Ascent1",         17,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0,  400, 1, 4, WP_WAIT_FIRST_SPIKE, 20},
+        {"Tower Jump2624",        17,  175, 2530,   216, 2620,  196,2615,  150,2510,   560,2750, 160, 24, 4, WP_BEAM,          0},
+        {"Tower Jump2464",        17,  360, 2415,   408, 2462,  384,2455,  140,2400,   430,2630, 220, 24, 4, WP_BEAM,          0},
+        {"Tower Stair2272",       17,  520, 2215,   595, 2266,  560,2260,  345,2180,   610,2470, 120, 24, 4, WP_BEAM,          0},
+        {"Tower Edge2263",        17,  588, 2250,   607, 2266,  600,2263,  510,2200,   620,2280,  40, 16, 4, WP_BEAM,          0},
+        {"Tower Land2080",        17,  635, 2020,   670, 2071,  650,2065,  580,2000,   765,2280,  90, 28, 4, WP_BEAM,          0},
+        {"Tower Col9Drop",        17,  290, 2085,   318, 2172,  304,2140,  280,2000,   700,2175, 140, 20, 4, WP_BEAM,          0},
+        {"Tower DropLeft",        17,   45, 2110,    88, 2172,   64,2167,   32,2040,   330,2175, 120, 20, 4, WP_BEAM,          0},
+        {"Tower Reboard",         17,  220, 1960,   254, 2042,  240,2010,   32,1930,   260,2175, 140, 24, 4, WP_BEAM,          0},
+        {"Tower Jump1920",        17,   45, 1860,    88, 1915,   64,1911,   32,1850,   260,2050, 140, 24, 4, WP_BEAM,          0},
+        {"Tower Jump1792",        17,  224, 1730,   252, 1788,  240,1783,   32,1720,   260,1920, 140, 24, 4, WP_BEAM,          0},
+        {"Tower Mid1",            17,  105, 1505,   148, 1560,  128,1535,   32,1495,   260,1795, 220, 24, 4, WP_BEAM,          0},
+        {"Tower Mid2",            17,  192, 1345,   220, 1405,  208,1380,   32,1335,   260,1570, 200, 24, 4, WP_BEAM,          0},
+        {"Tower Jump1344",        17,  460, 1290,   505, 1340,  480,1335,  190,1270,   540,1410, 160, 24, 4, WP_BEAM,          0},
+        {"Tower Land1152",        17,  360, 1085,   412, 1143,  390,1140,  350,1080,   540,1350, 160, 24, 4, WP_BEAM,          0},
+        {"Tower Left1152",        17,   36, 1080,    80, 1148,   48,1143,   32,1060,   530,1165, 180, 20, 4, WP_BEAM,          0},
+        {"Tower HighAscent",      17,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0,  600, 1, 4, WP_WAIT_FIRST_SPIKE, 25},
+        {"Tower TopAlcove",       17,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0,  800, 1, 4, WP_WAIT_FIRST_SPIKE, 22},
+        {"Tower PassPlat",        17,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0,  120, 1, 4, WP_WAIT_FIRST_SPIKE, 26},
+        {"Tower Drop224",         17,  215,  300,   270,  365,  240, 340,    4, 130,   280, 380, 100, 20, 4, WP_BEAM,          0},
+        {"Tower Drop503",         17,  445,  475,   482,  510,  464, 503,  200, 310,   505, 580, 120, 24, 4, WP_BEAM,          0},
+        {"Tower Drop663",         17,  484,  642,   518,  670,  500, 663,  430, 460,   525, 675,  80, 20, 4, WP_BEAM,          0},
+        {"Tower Under608",        17,  640,  642,   670,  670,  656, 663,  475, 640,   675, 675,  80, 16, 4, WP_BEAM,          0},
+        {"Tower ClimbExit",       17,  640,  375,   770,  445,  700, 439,  590, 350,   785, 675, 120, 24, 4, WP_BEAM,          0},
+        {"Tower->GuyBoss",        18,    0,    0,   800, 1216,  800, 400,  600, 310,   820, 460,  80, 16, 6, WP_BEAM,          0},
+        // 34. rGuyBoss (room 18): The Guy (OBJ_GUY_FIRST -> OBJ_GUY_HEAD, ORB_GUY, orbs=0xff) -> rEnding (room 20)
+        {"The Guy Defeated",      20,    0,    0,   800,  608,    0,   0,    0,   0,     0,   0, 12000,1, 1, WP_BOSS_BOT,      ORB_GUY},
     };
     static const int kNumWaypoints = int(sizeof(kWaypoints) / sizeof(kWaypoints[0]));
 
@@ -1043,7 +1239,8 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         !(replay->boss_orbs() & ORB_TYSON) || !(replay->boss_orbs() & ORB_BIRDO) ||
         !(replay->boss_orbs() & ORB_DRACULA) || !(replay->boss_orbs() & ORB_KRAIDGIEF) ||
         !(replay->boss_orbs() & ORB_BOWSER) || !(replay->boss_orbs() & ORB_MOTHER) ||
-        !(replay->boss_orbs() & ORB_DRAGON) || !exact_pos) {
+        !(replay->boss_orbs() & ORB_DRAGON) || !(replay->boss_orbs() & ORB_GUY) ||
+        replay->current_room_id() != 20 || !exact_pos) {
         std::fprintf(stderr,
                      "FAIL: Story TAS replay desynced (deaths=%d orbs=0x%02x got=(%.2f,%.2f) exp=(%.2f,%.2f))\n",
                      replay->deaths(), unsigned(replay->boss_orbs()),
