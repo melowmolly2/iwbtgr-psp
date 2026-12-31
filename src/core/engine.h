@@ -259,6 +259,7 @@ public:
     uint32_t total_frames() const { return uint32_t(total_frames_); }
     const BossRushBot& bot() const { return bot_; }
     uint32_t compute_bot_buttons() { return bot_.compute_buttons(*this); }
+    void set_bot_variant(int v) { bot_.set_variant(v); }
 
     bool start_tas_replay(const std::string& path);
     void start_tas_record();

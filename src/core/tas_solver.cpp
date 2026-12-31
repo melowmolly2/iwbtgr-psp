@@ -544,28 +544,70 @@ static bool solve_wait_first_spike(GameEngine& eng, TasRunner& tas, const Solver
 static bool solve_boss_with_bot(GameEngine& eng, TasRunner& tas, const SolverWaypoint& wp) {
     uint32_t start_total = tas.total_frames();
     const int max_frames = wp.max_chunks * wp.chunk_frames;
-    for (int f = 1; f <= max_frames; ++f) {
-        uint32_t b = eng.compute_bot_buttons();
-        eng.step(b);
-        tas.record_buttons(b);
-        if (!eng.player().alive || eng.game_over_active()) {
-            std::fprintf(stderr, "FAIL: Kid died during boss split '%s' at f=%d p=(%.0f,%.0f)\n",
-                         wp.split_name, f, eng.player().x, eng.player().y);
+    auto start_snap = eng.capture_snapshot();
+    const int max_retries = (wp.target_orb == ORB_MOTHER) ? 31 :
+                            ((wp.target_orb == ORB_DRAGON || wp.target_orb == ORB_GUY) ? 12 : 1);
+    int last_fail_f = 0;
+    float last_fail_x = 0.0f, last_fail_y = 0.0f;
+    for (int attempt = 0; attempt < max_retries; ++attempt) {
+        if (attempt > 0) eng.restore_snapshot(start_snap);
+        eng.set_bot_variant((wp.target_orb == ORB_MOTHER || wp.target_orb == ORB_DRAGON) ? attempt : 0);
+        std::vector<uint32_t> rec;
+        rec.reserve(2048);
+        int wait_f = (wp.target_orb == ORB_MOTHER || wp.target_orb == ORB_DRAGON) ? 0 : (attempt * 4);
+        bool dead = false;
+        for (int w = 0; w < wait_f; ++w) {
+            uint32_t wb = ((w % 3) == 0) ? uint32_t(BTN_SHOOT) : 0u;
+            eng.step(wb);
+            rec.push_back(wb);
+            if (!eng.player().alive || eng.game_over_active()) { dead = true; break; }
+        }
+        if (dead) continue;
+        for (int f = 1; f <= max_frames; ++f) {
+            uint32_t b = eng.compute_bot_buttons();
+            eng.step(b);
+            rec.push_back(b);
+            if (!eng.player().alive || eng.game_over_active()) {
+                last_fail_f = f;
+                last_fail_x = eng.player().x;
+                last_fail_y = eng.player().y;
+                dead = true;
+                break;
+            }
+            bool mb_escape_started = false;
+            if (wp.target_orb == ORB_MOTHER && wp.target_room == 5) {
+                const std::vector<RuntimeInstance>& insts = eng.instances();
+                for (size_t k = 0; k < insts.size(); ++k) {
+                    if (insts[k].exists && insts[k].obj_type == OBJ_MOTHER_BRAIN &&
+                        insts[k].sub_state == 3) {
+                        mb_escape_started = true;
+                        break;
+                    }
+                }
+            }
+            if ((eng.boss_orbs() & wp.target_orb) || mb_escape_started) {
+                eng.set_bot_variant(0);
+                for (size_t r = 0; r < rec.size(); ++r) tas.record_buttons(rec[r]);
+                tas.add_split(wp.split_name);
+                std::printf("  [SPLIT] %-24s +%4u frames (total=%5u, orbs=0x%02x, p=(%.0f,%.0f))\n",
+                            wp.split_name,
+                            unsigned(tas.total_frames() - start_total),
+                            unsigned(tas.total_frames()),
+                            unsigned(eng.boss_orbs()),
+                            eng.player().x, eng.player().y);
+                std::fflush(stdout);
+                return true;
+            }
+        }
+        if (!dead) {
+            std::fprintf(stderr, "FAIL: Boss split '%s' timed out after %d frames (p=(%.0f,%.0f))\n",
+                         wp.split_name, max_frames, eng.player().x, eng.player().y);
             return false;
         }
-        if (eng.boss_orbs() & wp.target_orb) {
-            tas.add_split(wp.split_name);
-            std::printf("  [SPLIT] %-24s +%4u frames (total=%5u, orbs=0x%02x, p=(%.0f,%.0f))\n",
-                        wp.split_name,
-                        unsigned(tas.total_frames() - start_total),
-                        unsigned(tas.total_frames()),
-                        unsigned(eng.boss_orbs()),
-                        eng.player().x, eng.player().y);
-            return true;
-        }
     }
-    std::fprintf(stderr, "FAIL: Boss split '%s' timed out after %d frames (p=(%.0f,%.0f))\n",
-                 wp.split_name, max_frames, eng.player().x, eng.player().y);
+    eng.set_bot_variant(0);
+    std::fprintf(stderr, "FAIL: Kid died during boss split '%s' at f=%d p=(%.0f,%.0f)\n",
+                 wp.split_name, last_fail_f, last_fail_x, last_fail_y);
     return false;
 }
 
@@ -643,7 +685,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         // 15f. rGraveyard S(1,1) -> S(1,0): shoot homing BIRDs while climbing into S(1,0) (saveVeryHard 1408,480)
         {"rGrave S(1,1)->S(1,0)",  4, 1340,  420, 1530,  508, 1450,  480, 1140,  360, 1560,  840, 100, 32, 6, WP_SHOOT_BEAM,    0},
         // 15e. rGraveyard S(1,0): cross movingPlatform (1024,480) to left side (saveMedium 928,320)
-        {"rGrave S(1,0) Left",     4,  830,  260,  960,  500,  890,  380,  800,  200, 1560,  512, 160, 64, 6, WP_BEAM,          0},
+        {"rGrave S(1,0) Left",     4,  830,  260,  960,  500,  890,  380,  800,  180, 1560,  580, 160, 96, 6, WP_BEAM,          0},
         // 15h. rGraveyard S(1,0): stand on left ledge at x=802..829, y=320..409
         {"rGrave S(1,0) LeftBlock",4,  802,  320,  829,  409,  816,  375,  785,  200, 1020,  540,  60, 16, 6, WP_BEAM,          0},
         // 15i. rGraveyard S(1,0): jump up-right from (816,407) onto upper ledge block (960,320) (y=311)
@@ -655,13 +697,13 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         // 15l. rGraveyard S(2,0): run left and drop to floor y=535 left of block (1824,480)
         {"rGrave S(2,0) DropLeft", 4, 1700,  530, 1820,  542, 1780,  535, 1650,  400, 2000,  550,  80, 16, 6, WP_BEAM,          3},
         // 15m. rGraveyard S(2,0): run right under block (1824,480) to moving-platform shaft bottom
-        {"rGrave S(2,0) Under",    4, 2040,  460, 2140,  542, 2080,  535, 1660,  460, 2160,  550,  80, 18, 6, WP_BEAM,          0},
+        {"rGrave S(2,0) Shaft",    4, 2085,  440, 2150,  542, 2110,  520, 1660,  440, 2170,  550,  80, 24, 6, WP_SHOOT_BEAM,    0},
         // 15h. rGraveyard S(2,0): climb 3 moving platforms to saveMedium (2016,128)
-        {"rGrave S(2,0) Climb",    4, 1980,   40, 2140,  160, 2040,  120, 1940,   10, 2160,  560, 120, 24, 6, WP_BEAM,          0},
+        {"rGrave S(2,0) Climb",    4, 1980,   40, 2140,  160, 2040,  120, 1940,   10, 2180,  560, 120, 48, 6, WP_SHOOT_BEAM,    0},
         // 15i. rGraveyard S(2,0) -> S(3,0): land on PillarMove (y=119) and hop OVER block (2368,96) into S(3,0)
         {"rGrave S(2,0)->S(3,0)",  4, 2440,   10, 2540,  220, 2460,   60, 1960,   10, 2560,  320, 100, 24, 6, WP_BEAM,          0},
         // 15j. rGraveyard S(3,0): clear SpikeUpExtend pyramid (2720,256) onto block (2816,320), then trigger MoonSmall (3008,352)
-        {"rGrave S(3,0) OverPyr",  4, 2800,  160, 2900,  315, 2840,  200, 2380,  -20, 2960,  460,  80, 32, 6, WP_SHOOT_BEAM,    0},
+        {"rGrave S(3,0) OverPyr",  4, 2800,  140, 2900,  315, 2840,  130, 2380,  -20, 2960,  460,  80, 48, 4, WP_SHOOT_BEAM,    0},
         {"rGrave S(3,0) Moon",     4, 2990,  280, 3080,  440, 3020,  360, 2760,  -20, 3140,  520,  80, 24, 6, WP_SHOOT_BEAM,    0},
         // 15k. rGraveyard S(3,0) -> rMechaBirdoBoss (room 13) via warp (2400,1216)
         {"Enter rMechaBirdo",     13,    0,    0,  800,  608, 3060, 1220, 2400,   10, 3160, 1240, 140, 24, 6, WP_BEAM,          0},
@@ -722,13 +764,14 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Castle S(1,1) LowBlk",   7, 1100, 1015, 1165, 1060, 1136, 1046, 1080,  850, 1330, 1150,  60, 16, 6, WP_BEAM,          0},
         {"Castle S(1,1) Mid1",     7,  910,  915,  975,  960,  944,  948,  800,  860, 1170, 1150,  60, 16, 6, WP_BEAM,          0},
         {"Castle S(1,1) Mid2",     7,  910,  785,  975,  832,  944,  820,  800,  740, 1060,  970,  60, 16, 6, WP_BEAM,          0},
-        {"Castle S(1,1) Top1",     7,  848,  655,  915,  704,  880,  692,  800,  600, 1040,  850,  60, 16, 6, WP_BEAM,          0},
-        {"Castle S(1,1) FallStr",  7, 1015,  625, 1080,  672, 1045,  658,  830,  560, 1140,  720,  60, 20, 6, WP_BEAM,          0},
-        {"Castle S(1,1) Stairs2",  7,  885,  490,  985,  575,  935,  535,  840,  450, 1160,  710,  80, 48, 6, WP_BEAM,          0},
+        {"Castle S(1,1) Top1L",    7,  860,  680,  898,  700,  880,  695,  800,  600, 1040,  850,  60, 20, 6, WP_BEAM,          3},
+        {"Castle S(1,1) FallStair",7,  970,  610, 1065,  670, 1016,  645,  830,  560, 1140,  725,  60, 24, 6, WP_BEAM,          0},
+        {"Castle S(1,1) Stairs2",  7,  885,  490,  985,  575,  935,  535,  840,  450, 1160,  725,  80, 48, 6, WP_BEAM,          0},
         // 18b. rCastlevania S(1,0): cross right via movingPlatform (1373,490) to right blocks (1312,416) -> (1328,352) -> movingPlatform (864,288) -> S(0,0)
         {"Castle S(1,0) Right1",   7, 1280,  370, 1390,  420, 1340,  405,  860,  340, 1420,  575, 160, 48, 6, WP_BEAM,          1},
         {"Castle S(1,0) LedgeR",   7, 1306,  310, 1385,  345, 1340,  327, 1240,  240, 1420,  430,  60, 20, 6, WP_BEAM,          0},
-        {"Castle S(1,0) RideL",    7,  905,  240,  975,  330,  935,  279,  880,  220, 1410,  360, 160, 48, 6, WP_BEAM,          1},
+        {"Castle S(1,0) BoardP",   7, 1140,  265, 1295,  283, 1220,  279, 1100,  170, 1410,  336, 120, 48, 4, WP_BEAM,          3},
+        {"Castle S(1,0) RideL",    7,  905,  240,  975,  302,  935,  279,  880,  160, 1340,  304, 220, 64, 4, WP_BEAM,          1},
         {"Castle S(1,0)->S(0,0)",  7,  730,  400,  820,  480,  768,  468,  720,  220, 1020,  520,  80, 24, 6, WP_BEAM,          0},
         // 18c. rCastlevania S(0,0): cross movingPlatforms left to warp (-32,224) -> rDraculaBoss (room 12)
         {"Castle S(0,0) Mid1",     7,  460,  260,  540,  320,  495,  308,  440,  220,  830,  520, 120, 24, 6, WP_BEAM,          0},
@@ -944,20 +987,42 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Enter rMetroid",         5,    0,    0, 3200, 2432, 1995, 1820, 1945, 1680, 2375, 1860, 100, 16, 6, WP_BEAM,          0},
         // 27. rMetroid (room 5): S(2,1) -> S(2,2) -> S(1,2) ShootyBarriers -> S(0,2) Mother Brain (ORB_MOTHER)
         {"Met S(2,1) DropL",       5, 1740,  860, 1900,  945, 1820,  910, 1660,  600, 2320,  965,  80, 16, 6, WP_BEAM,          0},
-        {"Met S(2,1) DropR2",      5, 2120, 1040, 2260, 1120, 2180, 1090, 1660,  850, 2320, 1150,  80, 16, 6, WP_BEAM,          0},
-        {"Met S(2,1) DropGap",     5, 2110, 1220, 2260, 1360, 2180, 1280, 2060, 1020, 2320, 1400,  60, 16, 6, WP_BEAM,          0},
-        {"Met S(2,2) Block",       5, 2020, 1460, 2110, 1500, 2064, 1490, 1950, 1200, 2320, 1540,  70, 16, 6, WP_BEAM,          0},
-        {"Met S(2,2) FloorL",      5, 1640, 1490, 1820, 1532, 1720, 1525, 1540, 1340, 2140, 1560,  80, 16, 6, WP_BEAM,          0},
-        {"Met S(1,2) PreBar1",     5, 1506, 1515, 1560, 1532, 1520, 1527, 1480, 1420, 1840, 1550,  60, 16, 6, WP_BEAM,          3},
+        {"Met S(2,1) LedgeM",      5, 2042, 1085, 2056, 1118, 2048, 1111, 1660,  850, 2106, 1140,  80, 24, 6, WP_BEAM,          3},
+        {"Met S(2,1) ArcHi",       5, 1935, 1015, 2005, 1080, 1960, 1040, 1660,  960, 2106, 1140,  50, 24, 3, WP_BEAM,          1},
+        {"Met S(2,1) JumpL",       5, 1690, 1090, 1848, 1278, 1800, 1120, 1660,  960, 2040, 1295,  70, 48, 2, WP_BEAM,          0},
+        {"Met S(2,2) DropMid",     5, 1895, 1415, 2005, 1500, 1950, 1460, 1660, 1100, 2008, 1540,  80, 24, 6, WP_BEAM,          0},
+        {"Met S(2,2) FloorL",      5, 1640, 1490, 1820, 1565, 1720, 1530, 1540, 1340, 2008, 1580,  80, 48, 6, WP_SHOOT_BEAM,    0},
+        {"Met S(1,2) PreBar1",     5, 1506, 1515, 1560, 1532, 1520, 1527, 1480, 1380, 1840, 1550,  80, 32, 4, WP_SHOOT_BEAM,    3},
         {"Met S(1,2) ShootBar1",   5,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 300,  1, 1, WP_WAIT_ELEVATOR, 15},
-        {"Met S(1,2) PastBar1",    5, 1282, 1495, 1345, 1532, 1310, 1525, 1270, 1360, 1570, 1560,  60, 16, 6, WP_BEAM,          0},
-        {"Met S(1,2) MidBlock",    5, 1122, 1420, 1210, 1468, 1140, 1460, 1100, 1340, 1360, 1550,  60, 16, 6, WP_BEAM,          0},
-        {"Met S(1,2) PreBar2",     5,  992, 1515,  998, 1532,  995, 1527,  980, 1360, 1220, 1560,  60, 20, 4, WP_BEAM,          3},
+        {"Met S(1,2) PastBar1",    5, 1282, 1495, 1345, 1532, 1310, 1525, 1270, 1360, 1570, 1560,  80, 32, 4, WP_SHOOT_BEAM,    0},
+        {"Met S(1,2) MidBlock",    5, 1122, 1420, 1210, 1468, 1140, 1460, 1100, 1340, 1360, 1550,  80, 32, 4, WP_SHOOT_BEAM,    0},
+        {"Met S(1,2) PreBar2",     5,  992, 1515,  996, 1532,  994, 1527,  980, 1360, 1220, 1560,  80, 32, 4, WP_SHOOT_BEAM,    3},
         {"Met S(1,2) ShootBar2",   5,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 300,  1, 1, WP_WAIT_ELEVATOR, 16},
-        {"Met S(1,2) PlatMid",     5,  770, 1495,  880, 1532,  800, 1525,  750, 1380, 1020, 1560,  60, 16, 6, WP_BEAM,          0},
-        {"Met S(0,2) OverPillar",  5,  695, 1410,  740, 1468,  720, 1455,  680, 1340,  900, 1560,  60, 16, 6, WP_BEAM,          0},
-        {"Met S(0,2) Bridge",      5,  618, 1515,  658, 1532,  636, 1527,  580, 1340,  760, 1560,  60, 16, 6, WP_BEAM,          3},
-        {"Mother Brain Defeated",  6,    0,    0, 3200, 4864,    0,    0,    0,    0,    0,    0, 5000, 1, 1, WP_BOSS_BOT,      ORB_MOTHER},
+        {"Met S(1,2) PlatMid",     5,  770, 1495,  880, 1532,  800, 1525,  750, 1360, 1020, 1560,  80, 32, 4, WP_SHOOT_BEAM,    0},
+        {"Met S(0,2) OverPillar",  5,  695, 1410,  740, 1468,  720, 1455,  680, 1340,  900, 1560,  80, 32, 4, WP_SHOOT_BEAM,    0},
+        {"Met S(0,2) Bridge",      5,  615, 1518,  638, 1532,  628, 1527,  580, 1340,  760, 1560,  80, 32, 4, WP_SHOOT_BEAM,    3},
+        {"Mother Brain Defeated",  5,    0,    0, 3200, 2432,    0,    0,    0,    0,    0,    0, 5000, 1, 1, WP_BOSS_BOT,      ORB_MOTHER},
+        // 27b. Authentic Tourian Escape (3000-frame timer): drop x=96..192 shaft -> bottom corridor -> right tower -> OrbMother -> warp (2752,64)
+        {"Tour S(0,2) Mid320",     5,  315, 1480,  358, 1532,  336, 1510,  290, 1360,  600, 1660,  80, 32, 4, WP_BEAM,          3},
+        {"Tour S(0,2) Shaft",      5,  105, 1520,  185, 1600,  144, 1540,   60, 1360,  380, 1640,  80, 32, 4, WP_BEAM,          0},
+        {"Tour S(0,3) Ledge",      5,  256, 1880,  286, 1985,  272, 1940,   60, 1500,  310, 2040,  80, 24, 6, WP_BEAM,          0},
+        {"Tour S(0,3) Plat512",    5,  520, 2020,  660, 2078,  580, 2065,  220, 1870,  700, 2240, 100, 32, 4, WP_BEAM,          0},
+        {"Tour S(1,3) Floor",      5,  940, 2240, 1230, 2300, 1020, 1960,  500, 1880, 1260, 2345, 140, 32, 3, WP_BEAM,          0},
+        {"Tour S(1,3) Plat1448",   5, 1430, 2080, 1520, 2145, 1470, 2130,  920, 1940, 1580, 2330, 100, 24, 6, WP_BEAM,          0},
+        {"Tour S(2,3) Blk1632",    5, 1640, 2080, 1785, 2140, 1720, 2130, 1400, 1985, 1820, 2260,  80, 24, 6, WP_BEAM,          0},
+        {"Tour S(2,3) Plat2056",   5, 2040, 2020, 2140, 2080, 2080, 2068, 1620, 1985, 2220, 2260, 100, 24, 6, WP_BEAM,          0},
+        {"Tour S(2,3) Blk2272",    5, 2280, 2240, 2450, 2300, 2360, 2180, 2020, 2000, 2500, 2345,  80, 24, 6, WP_BEAM,          0},
+        {"Tour S(3,3) Base",       5, 2650, 2260, 2900, 2332, 2750, 2320, 2260, 2080, 2965, 2350, 100, 24, 6, WP_BEAM,          0},
+        {"Tour S(3,3) Climb1",     5, 2500, 1920, 2950, 2048, 2750, 1975, 2460, 1840, 2965, 2345, 100, 24, 6, WP_BEAM,          0},
+        {"Tour S(3,2) Climb2",     5, 2500, 1660, 3050, 1780, 2750, 1700, 2460, 1580, 3120, 2060, 100, 24, 6, WP_BEAM,          0},
+        {"Tour S(3,2) Climb3",     5, 2500, 1400, 3050, 1520, 2750, 1440, 2460, 1320, 3120, 1800, 100, 24, 6, WP_BEAM,          0},
+        {"Tour S(3,1) Climb4",     5, 2500, 1100, 3050, 1220, 2750, 1140, 2460, 1020, 3120, 1540, 100, 24, 6, WP_BEAM,          0},
+        {"Tour S(3,1) Climb5",     5, 2500,  820, 3050,  940, 2750,  860, 2460,  740, 3120, 1240, 100, 24, 6, WP_BEAM,          0},
+        {"Tour S(3,0) Climb6",     5, 2500,  520, 3050,  650, 2750,  560, 2460,  440, 3120,  960, 100, 24, 6, WP_BEAM,          0},
+        {"Tour S(3,0) Climb7",     5, 2500,  280, 3050,  390, 2820,  340, 2460,  220, 3120,  820, 100, 24, 6, WP_BEAM,          0},
+        {"Tour S(3,0) Plat2984",   5, 2940,  220, 3050,  285, 2984,  270, 2700,  150, 3120,  520,  80, 24, 6, WP_BEAM,          0},
+        {"Tour S(3,0) Orb",        5, 2755,  195, 2835,  252, 2784,  224, 2680,  120, 3120,  350,  80, 24, 6, WP_BEAM,          3},
+        {"Tour S(3,0) Exit",       6,    0,    0, 3200, 4864, 2784,   64, 2680,    0, 2900,  280, 100, 24, 6, WP_BEAM,          0},
         // 28. Factory Escape: rFactoryOutskirts (928,3600) -> S(2,5) -> S(2,4) -> S(2,3) -> S(2,2) -> S(3,2) -> S(4,2) -> S(5,2) -> S(5,1) -> rGuyEntrance -> rGuyRoad
         {"Esc S(2,5) Floor",       6, 1160, 3550, 1300, 3582, 1220, 3575,  900, 3540, 1340, 3635,  60, 12, 6, WP_BEAM,          0},
         {"Esc S(2,5) RunR",        6, 2150, 3540, 2260, 3582, 2220, 3575, 1140, 3500, 2300, 3600, 100, 12, 6, WP_BEAM,          0},
@@ -1148,23 +1213,48 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
                 uint32_t target_f = prev.splits()[matched - 1].frame;
                 prev.start_replay();
                 tas.start_record();
-                bool ok_res = true;
+                size_t last_good_split = 0;
+                uint32_t last_good_frame = 0;
+                bool died = false;
                 for (uint32_t f = 0; f < target_f; ++f) {
                     uint32_t b = prev.next_replay_buttons();
                     eng->step(b);
                     tas.record_buttons(b);
                     if (!eng->player().alive) {
-                        std::fprintf(stderr, "WARN: resume died at f=%u; restarting from scratch\n", unsigned(f));
-                        ok_res = false;
+                        std::fprintf(stderr, "WARN: resume died at f=%u; rewinding to last valid split %u (f=%u)\n",
+                                     unsigned(f), unsigned(last_good_split), unsigned(last_good_frame));
+                        died = true;
                         break;
                     }
                     for (size_t si = 0; si < matched; ++si) {
                         if (prev.splits()[si].frame == f + 1) {
                             tas.add_split(prev.splits()[si].name);
+                            last_good_split = si + 1;
+                            last_good_frame = f + 1;
                         }
                     }
                 }
-                if (ok_res) {
+                if (died && last_good_split > 0) {
+                    // Replay cleanly on a fresh engine (identical PRNG & room state) up to last_good_frame
+                    eng.reset(new GameEngine());
+                    if (!eng->init(assets_root, /*skip_title=*/false)) return false;
+                    eng->start_new_game(0);
+                    prev.start_replay();
+                    tas.start_record();
+                    for (uint32_t f = 0; f < last_good_frame; ++f) {
+                        uint32_t b = prev.next_replay_buttons();
+                        eng->step(b);
+                        tas.record_buttons(b);
+                        for (size_t si = 0; si < last_good_split; ++si) {
+                            if (prev.splits()[si].frame == f + 1) {
+                                tas.add_split(prev.splits()[si].name);
+                            }
+                        }
+                    }
+                    matched = last_good_split;
+                    died = false;
+                }
+                if (!died) {
                     loop_start = int(matched);
                     std::printf("Resumed %u matching splits (%u frames) from %s; p=(%.0f,%.0f) dj=%d\n",
                                 unsigned(matched), unsigned(tas.total_frames()),

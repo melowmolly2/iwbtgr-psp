@@ -1162,6 +1162,59 @@ static int run_headless_bot_test(const std::string& assets_root) {
     std::printf("=== ALL BOT & TAS CHECKS PASSED ===\n");
     return 0;
 }
+
+static int run_headless_tas_replay(const std::string& assets_root, const std::string& tas_path) {
+    std::printf("=== IWBTGR Headless TAS Replay: %s ===\n", tas_path.c_str());
+    std::unique_ptr<GameEngine> replay(new GameEngine());
+    if (!replay->init(assets_root, /*skip_title=*/false)) {
+        std::fprintf(stderr, "FAIL: replay engine.init() failed\n");
+        return 1;
+    }
+    if (!replay->start_tas_replay(tas_path)) {
+        std::fprintf(stderr, "FAIL: start_tas_replay(%s) failed\n", tas_path.c_str());
+        replay->shutdown();
+        return 1;
+    }
+    uint32_t total = replay->tas_total_frames();
+    int prev_room = replay->current_room_id();
+    uint16_t prev_orbs = replay->boss_orbs();
+    int prev_deaths = replay->deaths();
+    int death_log_count = 0;
+    for (uint32_t f = 0; f < total; ++f) {
+        replay->step(0);
+        int r = replay->current_room_id();
+        uint16_t o = replay->boss_orbs();
+        int d = replay->deaths();
+        if (d != prev_deaths) {
+            if (death_log_count < 15) {
+                std::printf("  [f=%6u] DEATH #%d in %s at p=(%.0f,%.0f) orbs=0x%02x\n",
+                            unsigned(f), d, room_name_from_id(r),
+                            replay->player().x, replay->player().y, unsigned(o));
+            }
+            ++death_log_count;
+            prev_deaths = d;
+        }
+        if (o != prev_orbs) {
+            std::printf("  [f=%6u] Orb earned! orbs=0x%02x deaths=%d room=%s\n",
+                        unsigned(f), unsigned(o), d, room_name_from_id(r));
+            prev_orbs = o;
+        }
+        if (r != prev_room) {
+            std::printf("  [f=%6u] Room -> %s (orbs=0x%02x deaths=%d)\n",
+                        unsigned(f), room_name_from_id(r), unsigned(o), d);
+            prev_room = r;
+        }
+    }
+    bool cleared = ((replay->boss_orbs() & 0xFFu) == 0xFFu && replay->current_room_id() == 20);
+    std::printf("RESULT: %s | frames=%u (%.1fs @ 50 FPS) | final_room=%s p=(%.0f,%.0f) | orbs=0x%02x | deaths=%d\n",
+                cleared ? "PASS (CLEARED)" : "DESYNCED",
+                unsigned(total), float(total) / 50.0f,
+                room_name_from_id(replay->current_room_id()),
+                replay->player().x, replay->player().y,
+                unsigned(replay->boss_orbs()), replay->deaths());
+    replay->shutdown();
+    return cleared ? 0 : 1;
+}
 #endif
 
 int main(int argc, char** argv) {
@@ -1169,6 +1222,7 @@ int main(int argc, char** argv) {
     bool headless_bot = false;
     bool bot_boss_rush = false;
     std::string solve_story_file;
+    std::string replay_tas_file;
     std::string tas_replay_file;
     std::string tas_record_file;
     std::string assets_root = "assets";
@@ -1180,6 +1234,10 @@ int main(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--solve-story-tas") == 0) {
             if (i + 1 < argc && argv[i + 1][0] != '-') solve_story_file = argv[++i];
             else solve_story_file = "story_speedrun.tas";
+        }
+        else if (std::strcmp(argv[i], "--replay-tas") == 0) {
+            if (i + 1 < argc && argv[i + 1][0] != '-') replay_tas_file = argv[++i];
+            else replay_tas_file = "story_speedrun.tas";
         }
         else if (std::strcmp(argv[i], "--tas") == 0 && i + 1 < argc) tas_replay_file = argv[++i];
         else if (std::strcmp(argv[i], "--record-tas") == 0 && i + 1 < argc) tas_record_file = argv[++i];
@@ -1227,10 +1285,16 @@ int main(int argc, char** argv) {
         plat_shutdown();
         return ok ? 0 : 1;
     }
+    if (!replay_tas_file.empty()) {
+        int rc = run_headless_tas_replay(assets_root, replay_tas_file);
+        plat_shutdown();
+        return rc;
+    }
 #else
     (void)headless;
     (void)headless_bot;
     (void)solve_story_file;
+    (void)replay_tas_file;
 #endif
 
     std::unique_ptr<GameEngine> engine(new GameEngine());

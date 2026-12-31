@@ -10,6 +10,7 @@ class GameEngine;
 class BossRushBot {
 public:
     void reset();
+    void set_variant(int v) { variant_ = v; }
     uint32_t compute_buttons(const GameEngine& engine);
 
 private:
@@ -29,6 +30,7 @@ private:
     int retry_cd_ = 0;
     int last_room_ = -1;
     int tyson_side_ = -1;
+    int variant_ = 0;
     bool prev_jump_ = false;
 };
 

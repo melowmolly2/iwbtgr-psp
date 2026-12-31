@@ -797,7 +797,15 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
         }
         // Once first ShootyBarrier (x=544) shatters, hop left onto block (544..576, y=1536)
         // which sits cleanly in the dead-zone between TourianTurret (528,1424) and (592,1424)
-        if (!first_barrier_up && b->timer >= 420 && p.x > 574.0f) {
+        int hop_t = 420;
+        float pref_off = 0.0f;
+        if (variant_ > 0) {
+            static const int kHopT[10] = {0, 40, 80, 120, 160, 200, 240, 300, 360, 9999};
+            static const float kOff[3] = {0.0f, -12.0f, 12.0f};
+            hop_t = kHopT[(variant_ - 1) % 10];
+            pref_off = kOff[((variant_ - 1) / 10) % 3];
+        }
+        if (!first_barrier_up && b->timer >= hop_t && p.x > 574.0f) {
             uint32_t hop = BTN_LEFT;
             if (p.x < 614.0f && p.y > 1518.0f && !prev_jump_) hop |= BTN_JUMP;
             else if (p.x < 612.0f && p.vspeed < 0.0f && p.y > 1485.0f) hop |= BTN_JUMP;
@@ -817,7 +825,7 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
         }
         float min_x = (p.x <= 584.0f) ? 548.0f : 618.0f;
         float max_x = (p.x <= 584.0f) ? 572.0f : 666.0f;
-        float pref_x = (p.x <= 584.0f) ? 560.0f : 640.0f;
+        float pref_x = (p.x <= 584.0f) ? (560.0f + pref_off * 0.5f) : (640.0f + pref_off);
         out_btn = step_combat(engine, min_x, max_x, 1536.0f, pref_x, face,
                               true, false, false, 1527.0f, false,
                               0, 0, 0, 0, 0, 0);
@@ -841,6 +849,12 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
                 left_x = 23520.0f; right_x = 24200.0f; pref_x = 23560.0f;
             } else {
                 left_x = 23000.0f; right_x = 23580.0f; pref_x = 23510.0f;
+            }
+            if (variant_ > 0) {
+                static const float kDragOff[11] = {15.0f, -15.0f, 30.0f, -30.0f, 45.0f, -45.0f, 60.0f, -60.0f, 20.0f, -20.0f, 80.0f};
+                pref_x += kDragOff[(variant_ - 1) % 11];
+                if (pref_x < left_x + 4.0f) pref_x = left_x + 4.0f;
+                if (pref_x > right_x - 4.0f) pref_x = right_x - 4.0f;
             }
         }
         if (!br && p.x < 23520.0f && b->x < 23500.0f) {
