@@ -881,8 +881,8 @@ bool solve_story_tas(const std::string& assets_root,
         // 15i. rGraveyard S(2,0) -> S(3,0): land on PillarMove (y=119) and hop OVER block (2368,96) into S(3,0)
         {"rGrave S(2,0)->S(3,0)",  4, 2440,   10, 2540,  220, 2460,   60, 1960,   10, 2560,  320, 100, 24, 6, WP_BEAM,          0},
         // 15j. rGraveyard S(3,0): clear SpikeUpExtend pyramid (2720,256) onto block (2816,320), then trigger MoonSmall (3008,352)
-        {"rGrave S(3,0) OverPyr",  4, 2800,  140, 2900,  315, 2840,  130, 2380,  -20, 2960,  460, 120, 64, 4, WP_SHOOT_BEAM,    0},
-        {"rGrave S(3,0) Moon",     4, 2990,  280, 3080,  440, 3020,  360, 2760,  -20, 3140,  520,  80, 24, 6, WP_SHOOT_BEAM,    0},
+        {"rGrave S(3,0) OverPyr",  4, 2800,  140, 2900,  315, 2840,  130, 2380,  -20, 2960,  460, 120, 64, 4, WP_BEAM,          0},
+        {"rGrave S(3,0) Moon",     4, 2990,  280, 3080,  440, 3020,  360, 2760,  -20, 3140,  520,  80, 24, 6, WP_BEAM,          0},
         // 15k. rGraveyard S(3,0) -> rMechaBirdoBoss (room 13) via warp (2400,1216)
         {"Enter rMechaBirdo",     13,    0,    0,  800,  608, 3060, 1220, 2400,   10, 3160, 1240, 140, 24, 6, WP_BEAM,          0},
         // 16. Mecha Birdo Boss fight (handed off to BossRushBot -> warps to rFactoryOutskirts room 6 at 32,976)
