@@ -408,7 +408,7 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
     if (rid == 0) {
         const RuntimeInstance* b = find_boss(OBJ_TYSON);
         if (!b) { prev_jump_ = false; return 0u; }
-        bool want_skip = (b->sub_state == 0);
+        bool want_skip = (b->sub_state == 0 && (b->timer & 1) == 1);
         int face = (b->x >= p.x) ? 1 : -1;
         int t = b->timer;
         bool near_punch = (b->sub_state == 1 && !b->vulnerable) &&
@@ -429,8 +429,9 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
                                   false, want_skip, false, 407.0f, true,
                                   b->x, 391.0f, 48.0f, 48.0f, pvx, 1);
         } else {
+            bool pre_shoot = (b->sub_state == 1 && b->timer >= 432 && b->timer < 510);
             out_btn = step_combat(engine, 3334.0f, 3866.0f, 416.0f, target_x, face,
-                                  b->vulnerable, want_skip, false, 407.0f, true,
+                                  b->vulnerable || pre_shoot, want_skip, false, 407.0f, true,
                                   0, 0, 0, 0, 0, 0);
         }
         // Jump over any TysonBrick hole punched in the floor (y=416)
@@ -511,7 +512,7 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
     if (rid == 10) {
         const RuntimeInstance* b = find_boss(OBJ_CLOWN_CAR);
         if (!b) { prev_jump_ = false; return 0u; }
-        bool want_skip = (b->sub_state == 0);
+        bool want_skip = (b->sub_state == 0 && (b->timer & 1) == 1);
         if (p.x < 70.0f) {
             prev_jump_ = false;
             return want_skip ? (BTN_RIGHT | BTN_SKIP) : BTN_RIGHT;
@@ -520,6 +521,12 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
         const RuntimeInstance* bomb = find_boss(OBJ_BOWSER_BOMB);
         const RuntimeInstance* banzai = find_boss(OBJ_WART_BANZAI);
         const RuntimeInstance* wball = find_boss(OBJ_WILY_BALL);
+
+        float var_off = 0.0f;
+        if (variant_ > 0) {
+            static const float kBowOff[11] = {0.0f, 20.0f, -20.0f, 40.0f, -40.0f, 60.0f, -60.0f, 10.0f, -10.0f, 30.0f, -30.0f};
+            var_off = kBowOff[variant_ % 11];
+        }
 
         float desired_x = 160.0f;
         int face = (b->x >= p.x) ? 1 : -1;
@@ -534,8 +541,8 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
                 if (bowser_in_mid) {
                     desired_x = (p.x < 400.0f) ? 88.0f : 710.0f;
                 } else {
-                    desired_x = (bomb->x > 260.0f) ? std::max(88.0f, bomb->x - 150.0f)
-                                                   : std::min(260.0f, bomb->x + 150.0f);
+                    desired_x = (bomb->x > 260.0f) ? std::max(88.0f, bomb->x - 130.0f + var_off * 0.5f)
+                                                   : std::min(260.0f, bomb->x + 130.0f + var_off * 0.5f);
                 }
                 face = (bomb->x >= p.x) ? 1 : -1;
                 want_shoot = (bomb->y >= 445.0f && std::fabs(bomb->x - p.x) > 48.0f);
@@ -544,9 +551,9 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
                 face = 1;
             }
         } else if (b->phase == 1) {
-            // Phase 1 (Wart): dodge bouncing ClownCar, then jump-shoot WartBanzai (y=321) until it explodes!
+            // Phase 1 (Wart): dodge bouncing ClownCar, then close-range jump-shoot WartBanzai (y=321)!
             if (banzai) {
-                desired_x = 110.0f;
+                desired_x = std::max(110.0f, std::min(420.0f, banzai->x - 170.0f + var_off));
                 face = 1;
                 want_shoot = (banzai->x > p.x + 10.0f);
                 align = want_shoot;
@@ -556,16 +563,16 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
                 face = (b->x >= p.x) ? 1 : -1;
             }
         } else {
-            // Phase 2 (Dr. Wily): pre-position at x=570 before Wily drops WilyBall at x=704,
-            // shoot WilyBall while Wily is above it, then cross behind WilyBall so it never corners Kid!
-            if (b->timer >= 6800 || (wball && wball->x > 650.0f)) {
-                desired_x = 570.0f;
+            // Phase 2 (Dr. Wily): pre-position close to x=704 before Wily drops WilyBall,
+            // pump rapid deflected shots straight up into Wily, then cross behind WilyBall!
+            if (b->timer >= 6860 || (wball && wball->x > 650.0f)) {
+                desired_x = std::max(555.0f, std::min(646.0f, 636.0f + var_off * 0.5f));
                 face = 1;
                 want_shoot = (wball && wball->y >= 445.0f);
             } else if (wball && wball->y >= 455.0f) {
-                desired_x = std::min(700.0f, wball->x + 130.0f);
+                desired_x = std::min(705.0f, std::max(100.0f, wball->x + 92.0f + var_off * 0.4f));
                 face = (wball->x >= p.x) ? 1 : -1;
-                want_shoot = (std::fabs(wball->x - b->x) < 180.0f && std::fabs(wball->x - p.x) > 55.0f);
+                want_shoot = (std::fabs(wball->x - b->x) < 220.0f && std::fabs(wball->x - p.x) > 48.0f);
             } else {
                 desired_x = (b->x < 400.0f) ? 620.0f : 180.0f;
                 want_shoot = false;
@@ -623,7 +630,7 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
     if (rid == 11) {
         const RuntimeInstance* b = find_boss(OBJ_KRAIDGIEF);
         if (!b) { prev_jump_ = false; return 0u; }
-        bool want_skip = (b->sub_state == 0);
+        bool want_skip = (b->sub_state == 0 && (b->timer & 1) == 1);
         out_btn = step_combat(engine, 24.0f, 84.0f, 672.0f, 54.0f, 1,
                               b->vulnerable, want_skip, false, 663.0f, true,
                               0, 0, 0, 0, 0, 0);
@@ -661,7 +668,7 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
     if (rid == 12) {
         const RuntimeInstance* b = find_boss(OBJ_DRACULA_INTRO);
         if (!b) { prev_jump_ = false; return 0u; }
-        bool want_skip = (b->sub_state == 0);
+        bool want_skip = (b->sub_state == 0 && (b->timer & 1) == 1);
         // Check if an Ectoplasm is closing in — shoot it back!
         const RuntimeInstance* near_plasm = nullptr;
         float best_pd = 150.0f;
@@ -684,15 +691,23 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
             align = (near_plasm->y < 480.0f);
             align_y = near_plasm->y;
         } else if (b->sub_state == 2) {
-            // Deadcula Waddle Dee: 1 hit on ground
+            // Deadcula Waddle Dee: 1 hit on ground (pre-shoot right before timer==120)
             desired_x = (b->x < 400.0f) ? 580.0f : 220.0f;
-            want_shoot = b->vulnerable;
+            want_shoot = b->vulnerable || (b->timer >= 114);
         } else if (b->flags & FLAG_VISIBLE) {
-            desired_x = (b->x < 400.0f) ? 520.0f : 280.0f;
+            // Close-range head DPS on variants 1..11 during safe pre-attack window (100..228)
+            bool safe_pre = (b->timer >= 100 && b->timer < 228);
+            if (safe_pre && variant_ > 0 && variant_ < 12) {
+                desired_x = (b->x < 400.0f) ? std::min(680.0f, b->x + 195.0f)
+                                            : std::max(120.0f, b->x - 195.0f);
+            } else {
+                desired_x = (b->x < 400.0f) ? 520.0f : 280.0f;
+            }
             if (variant_ >= 12) desired_x = 800.0f - desired_x;
-            want_shoot = b->vulnerable;
+            want_shoot = b->vulnerable || (b->timer >= 144 && b->timer < 150);
             bool safe_win = (variant_ < 16) || (b->timer >= 145 && b->timer < 220);
-            align = b->vulnerable && safe_win;
+            bool pre_jump = (b->timer >= 142 && b->timer < 150 && variant_ < 16);
+            align = (b->vulnerable || pre_jump) && safe_win;
             align_y = b->y - 220.0f; // Dracula head height (~323)
         }
         if (!near_plasm && variant_ > 0) {
@@ -737,19 +752,29 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
         }
         bool want_shoot = (b->sub_state == 1);
         int face = 1;
-        float desired_x = (b->phase == 3) ? 350.0f : 230.0f;
+        float b_var = 0.0f;
+        if (variant_ > 0) {
+            static const float kBirdoOff[7] = {0.0f, 40.0f, 20.0f, -20.0f, -40.0f, 55.0f, -60.0f};
+            b_var = kBirdoOff[variant_ % 7];
+        }
+        float base_bx = (b->phase == 3) ? 350.0f : 310.0f;
+        float desired_x = std::max(180.0f, std::min(368.0f, base_bx + b_var));
         bool align = false;
         float align_y = 535.0f;
         if (fg && fg->y > 220.0f) {
             face = (fg->x >= p.x) ? 1 : -1;
             desired_x = (fg->x >= p.x) ? std::max(110.0f, fg->x - 120.0f)
-                                       : std::min(350.0f, fg->x + 120.0f);
+                                       : std::min(365.0f, fg->x + 120.0f);
             align = (fg->y < 490.0f);
             align_y = fg->y;
+        } else if (b->phase == 1) {
+            // Phase 1 hitbox y = [b->y - 680 .. b->y - 320]; hop slightly if Birdo rises above standing height
+            align = (b->y < 850.0f);
+            align_y = b->y - 360.0f;
         } else if (b->phase == 2) {
-            align = (b->y > 820.0f);
+            align = (b->y > 775.0f);
             align_y = b->y - 560.0f;
-            want_shoot = (std::fabs(p.y - (b->y - 575.0f)) < 68.0f);
+            want_shoot = (std::fabs(p.y - (b->y - 575.0f)) < 72.0f);
         } else if (b->phase == 3) {
             // Pre-jump ~34 frames before mouth opens when Birdo is low enough (or heading down),
             // and save all 4 bullet slots until Kid is at mouth height right before image_index >= 1!
@@ -849,16 +874,17 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
         if (!b) { prev_jump_ = false; return 0u; }
         int face = (b->x >= p.x) ? 1 : -1;
         bool br = engine.boss_rush_mode_;
-        float left_x = 24068.0f, right_x = 24278.0f, pref_x = 24175.0f;
+        float left_x = 24068.0f, right_x = 24278.0f;
+        float pref_x = (b->x >= p.x) ? 24235.0f : 24115.0f;
         if (!br) {
             if (b->phase == 1) {
                 left_x = 23480.0f; right_x = 23600.0f; pref_x = 23540.0f;
             } else if (b->phase == 3) {
                 left_x = 23530.0f; right_x = 23680.0f; pref_x = 23600.0f;
             } else if (b->x < 23500.0f) {
-                left_x = 23520.0f; right_x = 24200.0f; pref_x = 23560.0f;
+                left_x = 23520.0f; right_x = 24200.0f; pref_x = 23532.0f;
             } else {
-                left_x = 23000.0f; right_x = 23580.0f; pref_x = 23510.0f;
+                left_x = 23000.0f; right_x = 23580.0f; pref_x = 23568.0f;
             }
             if (variant_ > 0) {
                 static const float kDragOff[11] = {15.0f, -15.0f, 30.0f, -30.0f, 45.0f, -45.0f, 60.0f, -60.0f, 20.0f, -20.0f, 80.0f};
@@ -874,19 +900,21 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
         }
         bool overhead = (std::fabs(b->x - p.x) < 220.0f);
         float face_y = b->y + 44.0f * b->yscale;
+        bool pre_open = (!overhead && b->sub_state == 2 && b->vulnerable &&
+                         ((b->timer >= 192 && b->timer < 200) || (b->timer >= 292 && b->timer < 300)));
         bool can_hit = (!overhead && b->sub_state == 2 && b->vulnerable && b->param_i > 0);
         out_btn = step_combat(engine, left_x, right_x, 512.0f, pref_x, face,
-                              can_hit, false, can_hit, face_y, true,
+                              can_hit || pre_open, false, can_hit || pre_open, face_y, true,
                               0, 0, 0, 0, 0, 0);
         bool bullet_near = false;
         for (int i = 0; i < GameEngine::MAX_ENEMY_BULLETS; ++i) {
             const EnemyBullet& eb = engine.enemy_bullets_[i];
-            if (eb.active && std::fabs(eb.x - p.x) < 190.0f && std::fabs(eb.y - p.y) < 190.0f) {
+            if (eb.active && std::fabs(eb.x - p.x) < 145.0f && std::fabs(eb.y - p.y) < 145.0f) {
                 bullet_near = true;
                 break;
             }
         }
-        if (can_hit && face_y < 470.0f && !bullet_near) {
+        if ((can_hit || pre_open) && face_y < 470.0f && !bullet_near) {
             bool on_ground = (std::fabs(p.y - 503.0f) < 2.5f && p.vspeed >= -0.05f);
             if (on_ground) {
                 if (prev_jump_) out_btn &= ~BTN_JUMP;
@@ -904,19 +932,41 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
 
     // 8. The Guy (rGuyBoss, room 18: pillars at x=64..96 and x=704..736)
     if (rid == 18) {
+        float guy_var_off = 0.0f;
+        if (variant_ > 0) {
+            static const float kGuyOff[11] = {0.0f, -40.0f, 40.0f, -80.0f, 80.0f, -120.0f, 120.0f, -20.0f, 20.0f, -60.0f, 60.0f};
+            guy_var_off = kGuyOff[variant_ % 11];
+        }
         if (p.y < 608.0f) {
             const RuntimeInstance* b = find_boss(OBJ_GUY_FIRST);
             if (!b) { prev_jump_ = false; return 0u; }
-            bool want_skip = (b->sub_state == 0 && (b->timer & 3) == 1);
+            bool want_skip = (b->sub_state == 0 && (b->timer & 1) == 1);
             if (p.x < 106.0f && p.y < 490.0f) {
                 prev_jump_ = false;
                 return want_skip ? (BTN_RIGHT | BTN_SKIP) : BTN_RIGHT;
             }
             int face = (b->x >= p.x) ? 1 : -1;
-            float desired_x = (b->phase < 2 && b->y > 510.0f) ? 400.0f
-                            : ((p.x <= b->x) ? 200.0f : 600.0f);
+            float desired_x = 400.0f;
+            if (b->phase < 2 && b->y > 510.0f) {
+                if (std::fabs(b->hspeed) > 1.0f) {
+                    desired_x = 400.0f;
+                } else {
+                    // GuyFirst standing on floor at x=61 before dashing: close-range rapid fire!
+                    desired_x = std::max(180.0f, std::min(560.0f, 240.0f + guy_var_off * 0.5f));
+                }
+            } else if (b->phase == 1 && b->timer >= 8100) {
+                // Phase 1 active bullet fans/aimed shots: wide dodge room (variants explore closer ranges)
+                desired_x = (p.x <= b->x)
+                    ? std::max(140.0f, std::min(540.0f, 200.0f + guy_var_off))
+                    : std::max(260.0f, std::min(660.0f, 600.0f + guy_var_off));
+            } else {
+                // Close-range pillar DPS during safe opening windows (5000..5100 and 8000..8100)
+                desired_x = (p.x <= b->x)
+                    ? std::max(180.0f, std::min(560.0f, b->x - 210.0f + guy_var_off))
+                    : std::max(240.0f, std::min(620.0f, b->x + 210.0f + guy_var_off));
+            }
             bool about_to_rocket = (b->phase == 0 && b->y > 510.0f &&
-                                    (b->max_hp - b->hp) >= 26 && std::fabs(b->x - p.x) < 220.0f);
+                                    (b->max_hp - b->hp) >= 26 && std::fabs(b->x - p.x) < 150.0f);
             bool want_shoot = (b->sub_state == 1 && b->phase < 2 && !about_to_rocket);
             bool align = (want_shoot && b->y < 490.0f);
             float align_y = b->y - 24.0f;
@@ -958,9 +1008,10 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
                 }
             }
             bool bullet_near = false;
+            float eb_rx = ((b->phase == 0 && b->timer < 5045) || (b->phase == 1 && b->timer < 8100)) ? 150.0f : 300.0f;
             for (int i = 0; i < GameEngine::MAX_ENEMY_BULLETS; ++i) {
                 const EnemyBullet& eb = engine.enemy_bullets_[i];
-                if (eb.active && std::fabs(eb.x - p.x) < 300.0f && std::fabs(eb.y - p.y) < 260.0f) {
+                if (eb.active && std::fabs(eb.x - p.x) < eb_rx && std::fabs(eb.y - p.y) < 260.0f) {
                     bullet_near = true;
                     break;
                 }
@@ -1012,7 +1063,8 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
             const RuntimeInstance* b = find_boss(OBJ_GUY_HEAD);
             if (!b) { prev_jump_ = false; return 0u; }
             int face = (b->x >= p.x) ? 1 : -1;
-            float desired_x = (p.x < 400.0f) ? 180.0f : 620.0f;
+            float base_x = (p.x < 400.0f) ? 245.0f : 555.0f;
+            float desired_x = std::max(124.0f, std::min(676.0f, base_x + guy_var_off * 0.5f));
             out_btn = step_combat(engine, 108.0f, 692.0f, 1184.0f, desired_x, face,
                                   b->vulnerable, false, false, 1175.0f, true,
                                   0, 0, 0, 0, 0, 0);

@@ -186,11 +186,140 @@ static bool solve_wait_elevator(GameEngine& eng, TasRunner& tas, const SolverWay
     return false;
 }
 
-static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWaypoint& wp) {
+static bool verify_trimmed_split(GameEngine& eng,
+                                 const GameEngine::GameSnapshot& start_snap,
+                                 const SolverWaypoint& wp,
+                                 const std::vector<uint32_t>& cand,
+                                 bool require_djump,
+                                 bool require_grounded,
+                                 bool check_pos,
+                                 float orig_x,
+                                 float orig_y,
+                                 size_t& out_len,
+                                 GameEngine::GameSnapshot& out_snap) {
+    eng.restore_snapshot(start_snap);
+    for (size_t i = 0; i < cand.size(); ++i) {
+        eng.step(cand[i]);
+        if (!eng.player().alive || eng.game_over_active()) return false;
+        if (wp.kind == WP_BEAM && wp.target_orb == 1 && !eng.player().djump) return false;
+        if (eng.current_room_id() != start_snap.current_room_id &&
+            eng.current_room_id() != wp.target_room) {
+            return false;
+        }
+        if (in_box(eng, wp)) {
+            if (require_djump && !eng.player().djump) continue;
+            if (require_grounded && std::fabs(eng.player().vspeed) >= 0.05f) continue;
+            if (check_pos &&
+                (std::fabs(eng.player().y - orig_y) > 4.0f ||
+                 std::fabs(eng.player().x - orig_x) > 24.0f)) {
+                continue;
+            }
+            out_len = i + 1;
+            out_snap = eng.capture_snapshot();
+            return true;
+        }
+        if (eng.current_room_id() == start_snap.current_room_id) {
+            const PlayerState& cp = eng.player();
+            if (cp.x < wp.clamp_x0 || cp.x > wp.clamp_x1 ||
+                cp.y < wp.clamp_y0 || cp.y > wp.clamp_y1) {
+                return false;
+            }
+            if (wp.kind == WP_RIDE_LONK) {
+                const RuntimeInstance* lonk = eng.find_instance_by_hex(0x0009E10Eu);
+                if (lonk && lonk->exists && lonk->x < 610.0f && cp.x > lonk->x + 55.0f) return false;
+            }
+        }
+    }
+    return false;
+}
+
+static size_t trim_split_inputs(GameEngine& eng,
+                                const GameEngine::GameSnapshot& start_snap,
+                                const SolverWaypoint& wp,
+                                std::vector<uint32_t>& inputs,
+                                GameEngine::GameSnapshot& end_snap) {
+    if (inputs.size() < 10 || inputs.size() > 420) return 0;
+    // Skip splits that require syncing to moving platforms or boss/button timers where shaving frames can miss a cycle
+    if (wp.kind == WP_RIDE_LONK || wp.kind == WP_BOARD_CRUSHER ||
+        wp.kind == WP_RYU_BTN_OFF || wp.kind == WP_RYU_BTN_ON) {
+        return 0;
+    }
+
+    const size_t orig_len = inputs.size();
+    const bool is_room_transition = (end_snap.current_room_id != start_snap.current_room_id);
+    const bool req_dj = end_snap.player.djump;
+    const bool req_gr = (std::fabs(end_snap.player.vspeed) < 0.05f);
+    // Preserve mid-air same-room handoffs untouched so downstream beam splits never lose momentum/height
+    if (!is_room_transition && !req_gr) return 0;
+    const bool check_pos = !is_room_transition;
+    const float orig_x = end_snap.player.x;
+    const float orig_y = end_snap.player.y;
+
+    // Build RLE runs and greedily shave frames from each run (largest safe cut first, up to 2 passes)
+    for (int pass = 0; pass < 2; ++pass) {
+        bool any_trimmed = false;
+        size_t pos = 0;
+        while (pos < inputs.size()) {
+            uint32_t btn = inputs[pos];
+            size_t run_end = pos + 1;
+            while (run_end < inputs.size() && inputs[run_end] == btn) ++run_end;
+            size_t run_len = run_end - pos;
+
+            // Try removing chunks from this run: full run (if idle or short), else 8, 4, 2, 1 frames
+            static const size_t kSteps[5] = {16, 8, 4, 2, 1};
+            size_t cut_done = 0;
+            if ((btn == 0u || run_len <= 3) && run_len <= 16) {
+                std::vector<uint32_t> cand;
+                cand.reserve(inputs.size() - run_len);
+                cand.insert(cand.end(), inputs.begin(), inputs.begin() + pos);
+                cand.insert(cand.end(), inputs.begin() + run_end, inputs.end());
+                size_t new_len = 0;
+                GameEngine::GameSnapshot cand_snap;
+                if (verify_trimmed_split(eng, start_snap, wp, cand, req_dj, req_gr, check_pos, orig_x, orig_y, new_len, cand_snap) &&
+                    new_len < inputs.size()) {
+                    cand.resize(new_len);
+                    inputs.swap(cand);
+                    end_snap = cand_snap;
+                    any_trimmed = true;
+                    continue; // stay at same pos since run was deleted
+                }
+            }
+            for (int si = 0; si < 5; ++si) {
+                size_t step = kSteps[si];
+                while (run_len - cut_done >= step && inputs.size() > step + 2) {
+                    size_t cur_run_len = run_len - cut_done;
+                    std::vector<uint32_t> cand;
+                    cand.reserve(inputs.size() - step);
+                    cand.insert(cand.end(), inputs.begin(), inputs.begin() + pos + (cur_run_len - step));
+                    cand.insert(cand.end(), inputs.begin() + pos + cur_run_len, inputs.end());
+                    size_t new_len = 0;
+                    GameEngine::GameSnapshot cand_snap;
+                    if (verify_trimmed_split(eng, start_snap, wp, cand, req_dj, req_gr, check_pos, orig_x, orig_y, new_len, cand_snap) &&
+                        new_len < inputs.size()) {
+                        cand.resize(new_len);
+                        inputs.swap(cand);
+                        end_snap = cand_snap;
+                        cut_done += step;
+                        any_trimmed = true;
+                        if (pos + (run_len - cut_done) > inputs.size()) break;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            pos += (run_len - cut_done);
+        }
+        if (!any_trimmed) break;
+    }
+    return orig_len - inputs.size();
+}
+
+static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWaypoint& wp, bool allow_trim = true) {
+    auto start_snap = eng.capture_snapshot();
     std::vector<BeamNode> beam;
     {
         BeamNode root;
-        root.snap = eng.capture_snapshot();
+        root.snap = start_snap;
         root.score = std::fabs(eng.player().x - wp.goal_x) +
                      1.35f * std::fabs(eng.player().y - wp.goal_y);
         root.parent_bucket_hits = 0;
@@ -328,6 +457,7 @@ static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWay
                   [](const BeamNode& a, const BeamNode& b) { return a.score < b.score; });
         if (int(next_beam.size()) > wp.beam_width) {
             next_beam.resize(size_t(wp.beam_width));
+            next_beam.shrink_to_fit();
         }
         if (chunk > 0 && chunk % 10 == 0) {
             std::printf("    ... %-24s chunk %3d/%3d best=(%.0f,%.0f) score=%.1f beam=%u\n",
@@ -345,18 +475,30 @@ static bool solve_waypoint_beam(GameEngine& eng, TasRunner& tas, const SolverWay
     return false;
 
 solved:
+    // Post-solve frame-trimming pass: shave redundant/idle frames while preserving goal & landing state
+    size_t trimmed = allow_trim ? trim_split_inputs(eng, start_snap, wp, beam[0].inputs, beam[0].snap) : 0;
     // Record the winning frames into TasRunner and advance master state
     for (size_t i = 0; i < beam[0].inputs.size(); ++i) {
         tas.record_buttons(beam[0].inputs[i]);
     }
     eng.restore_snapshot(beam[0].snap);
     tas.add_split(wp.split_name);
-    std::printf("  [SPLIT] %-24s +%4u frames (total=%5u, p=(%.0f,%.0f), room=%d)\n",
-                wp.split_name,
-                unsigned(beam[0].inputs.size()),
-                unsigned(tas.total_frames()),
-                eng.player().x, eng.player().y,
-                eng.current_room_id());
+    if (trimmed > 0) {
+        std::printf("  [SPLIT] %-24s +%4u frames (total=%5u, p=(%.0f,%.0f), room=%d, -%uf trimmed)\n",
+                    wp.split_name,
+                    unsigned(beam[0].inputs.size()),
+                    unsigned(tas.total_frames()),
+                    eng.player().x, eng.player().y,
+                    eng.current_room_id(),
+                    unsigned(trimmed));
+    } else {
+        std::printf("  [SPLIT] %-24s +%4u frames (total=%5u, p=(%.0f,%.0f), room=%d)\n",
+                    wp.split_name,
+                    unsigned(beam[0].inputs.size()),
+                    unsigned(tas.total_frames()),
+                    eng.player().x, eng.player().y,
+                    eng.current_room_id());
+    }
     std::fflush(stdout);
     return true;
 }
@@ -556,14 +698,28 @@ static bool solve_boss_with_bot(GameEngine& eng, TasRunner& tas, const SolverWay
     const int max_frames = wp.max_chunks * wp.chunk_frames;
     auto start_snap = eng.capture_snapshot();
     const int max_retries = (wp.target_orb == ORB_MOTHER || wp.target_orb == ORB_DRACULA) ? 31 : 12;
+    // Best-of-N fastest-kill search: evaluate multiple bot variants and pick the fewest-frame clear.
+    const int best_of_n = (wp.target_orb == ORB_BOWSER || wp.target_orb == ORB_GUY) ? 12 : 8;
     int last_fail_f = 0;
     float last_fail_x = 0.0f, last_fail_y = 0.0f;
+
+    bool found = false;
+    int best_frames = max_frames + 10000;
+    int best_attempt = -1;
+    int clears = 0;
+    std::vector<uint32_t> best_rec;
+    auto best_end_snap = start_snap;
+
     for (int attempt = 0; attempt < max_retries; ++attempt) {
+        if (found && attempt >= best_of_n) break;
         if (attempt > 0) eng.restore_snapshot(start_snap);
-        eng.set_bot_variant((wp.target_orb == ORB_MOTHER || wp.target_orb == ORB_DRAGON || wp.target_orb == ORB_DRACULA) ? attempt : 0);
+        eng.set_bot_variant(attempt);
         std::vector<uint32_t> rec;
         rec.reserve(2048);
-        int wait_f = (wp.target_orb == ORB_MOTHER || wp.target_orb == ORB_DRAGON) ? 0 : (attempt * 4);
+        int wait_f = (wp.target_orb == ORB_MOTHER || wp.target_orb == ORB_DRAGON ||
+                      wp.target_orb == ORB_BOWSER || wp.target_orb == ORB_GUY)
+                     ? ((attempt >= 6) ? (attempt - 5) * 2 : 0)
+                     : (attempt * 4);
         bool dead = false;
         for (int w = 0; w < wait_f; ++w) {
             uint32_t wb = ((w % 3) == 0) ? uint32_t(BTN_SHOOT) : 0u;
@@ -574,7 +730,9 @@ static bool solve_boss_with_bot(GameEngine& eng, TasRunner& tas, const SolverWay
             if (!eng.player().alive || eng.game_over_active()) { dead = true; break; }
         }
         if (dead) continue;
-        for (int f = 1; f <= max_frames; ++f) {
+        int frame_limit = found ? std::min(max_frames, best_frames - int(rec.size()) - 1) : max_frames;
+        if (frame_limit <= 0) continue;
+        for (int f = 1; f <= frame_limit; ++f) {
             uint32_t b = eng.compute_bot_buttons();
             eng.step(b);
             rec.push_back(b);
@@ -597,26 +755,33 @@ static bool solve_boss_with_bot(GameEngine& eng, TasRunner& tas, const SolverWay
                 }
             }
             if ((eng.boss_orbs() & wp.target_orb) || mb_escape_started) {
-                eng.set_bot_variant(0);
-                for (size_t r = 0; r < rec.size(); ++r) tas.record_buttons(rec[r]);
-                tas.add_split(wp.split_name);
-                std::printf("  [SPLIT] %-24s +%4u frames (total=%5u, orbs=0x%02x, p=(%.0f,%.0f))\n",
-                            wp.split_name,
-                            unsigned(tas.total_frames() - start_total),
-                            unsigned(tas.total_frames()),
-                            unsigned(eng.boss_orbs()),
-                            eng.player().x, eng.player().y);
-                std::fflush(stdout);
-                return true;
+                ++clears;
+                if (!found || int(rec.size()) < best_frames) {
+                    found = true;
+                    best_frames = int(rec.size());
+                    best_attempt = attempt;
+                    best_rec.swap(rec);
+                    best_end_snap = eng.capture_snapshot();
+                }
+                break;
             }
-        }
-        if (!dead) {
-            std::fprintf(stderr, "FAIL: Boss split '%s' timed out after %d frames (p=(%.0f,%.0f))\n",
-                         wp.split_name, max_frames, eng.player().x, eng.player().y);
-            return false;
         }
     }
     eng.set_bot_variant(0);
+    if (found) {
+        eng.restore_snapshot(best_end_snap);
+        for (size_t r = 0; r < best_rec.size(); ++r) tas.record_buttons(best_rec[r]);
+        tas.add_split(wp.split_name);
+        std::printf("  [SPLIT] %-24s +%4u frames (total=%5u, orbs=0x%02x, p=(%.0f,%.0f), best=v%d/%d)\n",
+                    wp.split_name,
+                    unsigned(tas.total_frames() - start_total),
+                    unsigned(tas.total_frames()),
+                    unsigned(eng.boss_orbs()),
+                    eng.player().x, eng.player().y,
+                    best_attempt, clears);
+        std::fflush(stdout);
+        return true;
+    }
     std::fprintf(stderr, "FAIL: Kid died during boss split '%s' at f=%d p=(%.0f,%.0f)\n",
                  wp.split_name, last_fail_f, last_fail_x, last_fail_y);
     return false;
@@ -624,7 +789,9 @@ static bool solve_boss_with_bot(GameEngine& eng, TasRunner& tas, const SolverWay
 
 } // namespace
 
-bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_path) {
+bool solve_story_tas(const std::string& assets_root,
+                     const std::string& out_tas_path,
+                     const std::string& seed_tas_path) {
     std::printf("=== IWBTGR Story-Mode Speedrun TAS Solver (rGuy1 Opening -> Mike Tyson) ===\n");
     std::unique_ptr<GameEngine> eng(new GameEngine());
     if (!eng->init(assets_root, /*skip_title=*/false)) {
@@ -779,10 +946,10 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Castle S(1,1) FallStair",7,  970,  610, 1065,  670, 1016,  645,  830,  560, 1140,  725,  60, 24, 6, WP_BEAM,          0},
         {"Castle S(1,1) Stairs2",  7,  885,  490,  985,  575,  935,  535,  840,  450, 1160,  725,  80, 48, 6, WP_BEAM,          0},
         // 18b. rCastlevania S(1,0): cross right via movingPlatform (1373,490) to right blocks (1312,416) -> (1328,352) -> movingPlatform (864,288) -> S(0,0)
-        {"Castle S(1,0) Right1",   7, 1280,  370, 1390,  420, 1340,  405,  860,  340, 1420,  575, 160, 48, 6, WP_BEAM,          1},
+        {"Castle S(1,0) Right1",   7, 1280,  370, 1390,  420, 1340,  405,  860,  340, 1420,  575, 160, 96, 6, WP_BEAM,          1},
         {"Castle S(1,0) LedgeR",   7, 1306,  310, 1385,  345, 1340,  327, 1240,  240, 1420,  430,  60, 20, 6, WP_BEAM,          0},
-        {"Castle S(1,0) BoardP",   7, 1140,  265, 1295,  283, 1220,  279, 1100,  170, 1410,  336, 120, 48, 4, WP_BEAM,          3},
-        {"Castle S(1,0) RideL",    7,  905,  240,  975,  302,  935,  279,  880,  160, 1340,  304, 220, 64, 4, WP_BEAM,          1},
+        {"Castle S(1,0) BoardP",   7, 1140,  265, 1295,  283, 1220,  279, 1100,  170, 1410,  355, 120, 96, 4, WP_BEAM,          3},
+        {"Castle S(1,0) RideL",    7,  905,  240,  975,  302,  935,  279,  880,  160, 1400,  315, 220, 96, 4, WP_BEAM,          1},
         {"Castle S(1,0)->S(0,0)",  7,  730,  400,  820,  480,  768,  468,  720,  220, 1020,  520,  80, 24, 6, WP_BEAM,          0},
         // 18c. rCastlevania S(0,0): cross movingPlatforms left to warp (-32,224) -> rDraculaBoss (room 12)
         {"Castle S(0,0) Mid1",     7,  460,  260,  540,  320,  495,  308,  440,  220,  830,  520, 120, 24, 6, WP_BEAM,          0},
@@ -812,7 +979,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"rGuy1 S(1,2) In",        0, 1490, 1340, 1580, 1410, 1530, 1375, 1440, 1270, 1900, 1620,  80, 24, 6, WP_BEAM,          0},
         {"rGuy1 S(1,2) Mid",       0, 1120, 1560, 1270, 1630, 1180, 1615,  860, 1300, 1600, 1740,  80, 16, 6, WP_BEAM,          0},
         {"rGuy1 S(1,2)->S(0,2)",   0,  720, 1330,  860, 1440,  780, 1390,  680, 1270, 1320, 1740, 100, 20, 6, WP_BEAM,          0},
-        {"rGuy1 S(0,2) Safe",      0,  770, 1410,  795, 1435,  782, 1431,  720, 1270,  880, 1460,  40, 16, 6, WP_BEAM,          0},
+        {"rGuy1 S(0,2) Safe",      0,  770, 1410,  785, 1435,  780, 1431,  720, 1270,  880, 1460,  40, 16, 6, WP_BEAM,          0},
         {"rGuy1 WaitSnifitF",      0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 120,  1, 4, WP_WAIT_FIRST_SPIKE, 3},
         {"rGuy1 S(0,2) Over512D",  0,  360, 1290,  495, 1465,  420, 1420,  310, 1270,  810, 1620,  50, 48, 6, WP_BEAM,          0},
         // 20d. rGuy1 S(0,2): bounce on SnifitBullet #3, trigger rotato=1 & stand left of Snifit(64,1504) on block(0,1568) so SnifitCannon shoots Snifit, disabling the laser!
@@ -1153,7 +1320,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         // 32. rGuyFortress2 (room 16, 5600x1824): S(0,0)->S(1,0)->S(2,0)->S(3,0) VicViper->S(3,1)->S(4,1)->S(5,1)->S(5,2)->rGuyTower (17)
         {"Fort2 S0 Wall",         16,  240,  260,   310,  515,  268, 460,    0, 200,   340, 540, 120, 24, 4, WP_BEAM,          0},
         {"Fort2 S0 TopW",         16,  254,  265,   288,  284,  272, 279,  200, 150,   350, 540, 100, 24, 4, WP_BEAM,          3},
-        {"Fort2 S0 Mid",          16,  492,  240,   580,  490,  515, 340,  240, 160,   640, 530, 120, 24, 4, WP_BEAM,          0},
+        {"Fort2 S0 Mid",          16,  492,  240,   580,  490,  515, 340,  240, 160,   640, 530, 120, 64, 4, WP_BEAM,          0},
         {"Fort2 S0 Exit",         16,  780,  250,   860,  345,  816, 320,  480, 200,   920, 530, 150, 24, 4, WP_BEAM,          0},
         {"Fort2 S1 Board",        16, 1020,  434,  1365,  446, 1140, 439,  780, 220,  1380, 505, 220, 24, 4, WP_BEAM,          3},
         {"Fort2 S1 Ride",         16,    0,    0,     0,    0,    0,   0,    0,   0,     0,   0, 350,  1, 4, WP_WAIT_FIRST_SPIKE, 18},
@@ -1287,13 +1454,151 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
             tas.start_record();
         }
     }
+    // Optional seed TAS for fast full-run optimization (re-solves all bosses with best-of-N
+    // + trims all platforming splits, falling back to beam search whenever state diverges)
+    std::vector<std::vector<uint32_t>> seed_splits;
+    if (!seed_tas_path.empty()) {
+        TasRunner seed;
+        if (seed.load_file(seed_tas_path) && seed.mode() == TAS_MODE_STORY &&
+            seed.splits().size() == size_t(kNumWaypoints)) {
+            bool names_ok = true;
+            for (int si = 0; si < kNumWaypoints; ++si) {
+                if (seed.splits()[si].name != kWaypoints[si].split_name) {
+                    names_ok = false;
+                    break;
+                }
+            }
+            if (names_ok) {
+                seed_splits.resize(size_t(kNumWaypoints));
+                seed.start_replay();
+                uint32_t prev_f = 0;
+                for (int si = 0; si < kNumWaypoints; ++si) {
+                    uint32_t end_f = seed.splits()[si].frame;
+                    uint32_t len = (end_f > prev_f) ? (end_f - prev_f) : 0u;
+                    seed_splits[si].resize(len);
+                    for (uint32_t k = 0; k < len; ++k) {
+                        seed_splits[si][k] = seed.next_replay_buttons();
+                    }
+                    prev_f = end_f;
+                }
+                std::printf("Loaded seed TAS %s (%u splits, %u frames) for full-run optimization\n",
+                            seed_tas_path.c_str(), unsigned(kNumWaypoints), unsigned(seed.total_frames()));
+                std::fflush(stdout);
+            }
+        }
+    }
+
+    int room_start_idx = loop_start;
+    int room_start_id = eng->current_room_id();
+    GameEngine::GameSnapshot room_start_snap = eng->capture_snapshot();
+    TasRunner room_start_tas = tas;
+    bool room_allow_trim = true;
+    bool on_seed_track = true;
+
     for (int i = loop_start; i < kNumWaypoints; ++i) {
+        if (eng->current_room_id() != room_start_id) {
+            room_start_idx = i;
+            room_start_id = eng->current_room_id();
+            room_start_snap = eng->capture_snapshot();
+            room_start_tas = tas;
+            room_allow_trim = true;
+            on_seed_track = true;
+        }
         const SolverWaypoint& wp = kWaypoints[i];
         bool ok = false;
-        if (wp.kind == WP_BOSS_BOT) ok = solve_boss_with_bot(*eng, tas, wp);
-        else if (wp.kind == WP_WAIT_ELEVATOR) ok = solve_wait_elevator(*eng, tas, wp);
-        else if (wp.kind == WP_WAIT_FIRST_SPIKE && wp.target_orb != 99) ok = solve_wait_first_spike(*eng, tas, wp);
-        else ok = solve_waypoint_beam(*eng, tas, wp);
+        if (wp.kind == WP_BOSS_BOT) {
+            uint32_t bstart = tas.total_frames();
+            ok = solve_boss_with_bot(*eng, tas, wp);
+            if (ok && !seed_splits.empty()) {
+                int delta = int(seed_splits[i].size()) - int(tas.total_frames() - bstart);
+                std::printf("    -> boss delta vs seed: %+d frames (seed=%u, new=%u)\n",
+                            -delta, unsigned(seed_splits[i].size()),
+                            unsigned(tas.total_frames() - bstart));
+                std::fflush(stdout);
+            }
+        } else {
+            bool used_seed = false;
+            if (!seed_splits.empty() && !seed_splits[i].empty()) {
+                GameEngine::GameSnapshot start_snap = eng->capture_snapshot();
+                const std::vector<uint32_t>& svec = seed_splits[i];
+                bool alive_ok = true;
+                size_t used_len = 0;
+                for (size_t k = 0; k < svec.size(); ++k) {
+                    eng->step(svec[k]);
+                    if (!eng->player().alive || eng->game_over_active()) {
+                        alive_ok = false;
+                        break;
+                    }
+                    if (wp.target_room != start_snap.current_room_id &&
+                        eng->current_room_id() == wp.target_room &&
+                        in_box(*eng, wp)) {
+                        used_len = k + 1;
+                        break;
+                    }
+                }
+                bool strict_box = false;
+                if (alive_ok && used_len > 0) {
+                    strict_box = true;
+                } else if (alive_ok && used_len == 0) {
+                    if (in_box(*eng, wp)) {
+                        used_len = svec.size();
+                        strict_box = true;
+                    } else if (on_seed_track && eng->current_room_id() == wp.target_room &&
+                               (wp.kind == WP_BEAM || wp.kind == WP_SHOOT_BEAM) &&
+                               (wp.target_orb == 0 ||
+                                (wp.target_orb == 3 && std::fabs(eng->player().vspeed) <= 0.01f && eng->player().djump) ||
+                                ((wp.target_orb == 1 || wp.target_orb == 2) && eng->player().djump))) {
+                        const PlayerState& cp = eng->player();
+                        if ((wp.x0 == 0.0f && wp.y0 == 0.0f) ||
+                            (cp.x >= wp.x0 - 8.0f && cp.x <= wp.x1 + 8.0f &&
+                             cp.y >= wp.y0 - 8.0f && cp.y <= wp.y1 + 8.0f)) {
+                            used_len = svec.size();
+                        }
+                    }
+                }
+                if (alive_ok && used_len > 0) {
+                    std::vector<uint32_t> cand(svec.begin(), svec.begin() + used_len);
+                    GameEngine::GameSnapshot end_snap = eng->capture_snapshot();
+                    size_t trimmed = 0;
+                    if (strict_box && room_allow_trim && wp.kind != WP_WAIT_ELEVATOR &&
+                        wp.kind != WP_WAIT_FIRST_SPIKE) {
+                        trimmed = trim_split_inputs(*eng, start_snap, wp, cand, end_snap);
+                    }
+                    for (size_t k = 0; k < cand.size(); ++k) tas.record_buttons(cand[k]);
+                    eng->restore_snapshot(end_snap);
+                    tas.add_split(wp.split_name);
+                    if (trimmed > 0 || used_len < svec.size()) {
+                        on_seed_track = false;
+                        std::printf("  [TRIM]  %-24s +%4u frames (total=%5u, -%uf vs seed)\n",
+                                    wp.split_name, unsigned(cand.size()),
+                                    unsigned(tas.total_frames()),
+                                    unsigned(svec.size() - cand.size()));
+                        std::fflush(stdout);
+                    }
+                    used_seed = true;
+                    ok = true;
+                } else {
+                    eng->restore_snapshot(start_snap);
+                }
+            }
+            if (!used_seed) {
+                on_seed_track = false;
+                if (wp.kind == WP_WAIT_ELEVATOR) ok = solve_wait_elevator(*eng, tas, wp);
+                else if (wp.kind == WP_WAIT_FIRST_SPIKE && wp.target_orb != 99) ok = solve_wait_first_spike(*eng, tas, wp);
+                else ok = solve_waypoint_beam(*eng, tas, wp, room_allow_trim);
+            }
+        }
+        if (!ok && room_allow_trim) {
+            std::printf("  [RETRY] Split '%s' failed after trimming in room %d; rewinding to split %d (untrimmed)\n",
+                        wp.split_name, room_start_id, room_start_idx);
+            std::fflush(stdout);
+            eng->restore_snapshot(room_start_snap);
+            tas = room_start_tas;
+            room_allow_trim = false;
+            on_seed_track = true;
+            i = room_start_idx - 1;
+            continue;
+        }
         if (!ok) {
             // Save partial script for easy debugging
             tas.save_file(out_tas_path);
@@ -1301,7 +1606,9 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
             return false;
         }
         // Persist incremental progress after every solved split
-        tas.save_file(out_tas_path);
+        if (seed_splits.empty() || wp.kind == WP_BOSS_BOT || (i % 25) == 0 || i == kNumWaypoints - 1) {
+            tas.save_file(out_tas_path);
+        }
     }
 
     float expected_x = eng->player().x;

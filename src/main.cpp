@@ -1222,6 +1222,7 @@ int main(int argc, char** argv) {
     bool headless_bot = false;
     bool bot_boss_rush = false;
     std::string solve_story_file;
+    std::string optimize_seed_file;
     std::string replay_tas_file;
     std::string tas_replay_file;
     std::string tas_record_file;
@@ -1232,6 +1233,11 @@ int main(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--headless-bot-test") == 0) headless_bot = true;
         else if (std::strcmp(argv[i], "--bot-boss-rush") == 0) bot_boss_rush = true;
         else if (std::strcmp(argv[i], "--solve-story-tas") == 0) {
+            if (i + 1 < argc && argv[i + 1][0] != '-') solve_story_file = argv[++i];
+            else solve_story_file = "story_speedrun.tas";
+        }
+        else if (std::strcmp(argv[i], "--optimize-story-tas") == 0) {
+            if (i + 1 < argc && argv[i + 1][0] != '-') optimize_seed_file = argv[++i];
             if (i + 1 < argc && argv[i + 1][0] != '-') solve_story_file = argv[++i];
             else solve_story_file = "story_speedrun.tas";
         }
@@ -1281,7 +1287,7 @@ int main(int argc, char** argv) {
         return rc;
     }
     if (!solve_story_file.empty()) {
-        bool ok = solve_story_tas(assets_root, solve_story_file);
+        bool ok = solve_story_tas(assets_root, solve_story_file, optimize_seed_file);
         plat_shutdown();
         return ok ? 0 : 1;
     }

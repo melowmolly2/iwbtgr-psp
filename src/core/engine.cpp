@@ -439,7 +439,7 @@ bool GameEngine::change_room(int room_id, bool use_dest_x, float dest_x, bool us
     warp_cooldown_ = 15;
 
     for (int i = 0; i < MAX_BULLETS; ++i) bullets_[i].active = false;
-    for (int i = 0; i < MAX_ENEMY_BULLETS; ++i) enemy_bullets_[i].active = false;
+    for (int i = 0; i < MAX_ENEMY_BULLETS; ++i) enemy_bullets_[i] = EnemyBullet{};
     for (int i = 0; i < MAX_PARTICLES; ++i) particles_[i].active = false;
     blood_emitting_ = false;
     game_over_active_ = false;
@@ -1377,7 +1377,7 @@ void GameEngine::reset_room_instances() {
     }
 
     for (int i = 0; i < MAX_BULLETS; ++i) bullets_[i].active = false;
-    for (int i = 0; i < MAX_ENEMY_BULLETS; ++i) enemy_bullets_[i].active = false;
+    for (int i = 0; i < MAX_ENEMY_BULLETS; ++i) enemy_bullets_[i] = EnemyBullet{};
     for (int i = 0; i < MAX_PARTICLES; ++i) particles_[i].active = false;
     blood_emitting_ = false;
     blood_emit_timer_ = 0;
@@ -4067,6 +4067,7 @@ void GameEngine::step_instances() {
                         float spd = (20.0f + (rotato ? 20.0f : 0.0f)) / 8.0f;
                         for (int bi = 0; bi < MAX_ENEMY_BULLETS; ++bi) {
                             if (!enemy_bullets_[bi].active) {
+                                enemy_bullets_[bi] = EnemyBullet{};
                                 enemy_bullets_[bi].active = true;
                                 enemy_bullets_[bi].x = inst.x;
                                 enemy_bullets_[bi].y = inst.y;
