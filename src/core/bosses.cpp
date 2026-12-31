@@ -764,6 +764,12 @@ void GameEngine::step_boss_kraidgief(RuntimeInstance& inst) {
                     float dx = 96.0f + float(next_rng() % 560);
                     spawn_boss_eb_ex(dx, 20.0f, 0.0f, 4.0f + float(di) * 0.6f, dsid);
                 }
+                for (size_t k = 0; k < instances_.size(); ++k) {
+                    if (instances_[k].exists && instances_[k].obj_type == OBJ_KRAIDGIEF_FALLING_SPIKE &&
+                        !instances_[k].active && (next_rng() % 12u) == 0u) {
+                        instances_[k].active = true;
+                    }
+                }
             }
             if (inst.timer >= 2255) {
                 if (spr_kraidgief_walk_ >= 0) inst.sprite_id = spr_kraidgief_walk_;
@@ -782,6 +788,19 @@ void GameEngine::step_boss_kraidgief(RuntimeInstance& inst) {
             inst.y = 64.0f;
             inst.vspeed = 0.0f;
             inst.phase = 1;
+            for (size_t k = 0; k < instances_.size(); ++k) {
+                if (instances_[k].exists && instances_[k].obj_type == OBJ_KRAIDGIEF_CEILING) {
+                    float cx = instances_[k].x, cy = instances_[k].y;
+                    for (size_t ti = 0; ti < room_asset_.tiles.size(); ++ti) {
+                        if (ti < tile_alive_.size() && tile_alive_[ti] &&
+                            room_asset_.tiles[ti].x >= cx - 2.0f && room_asset_.tiles[ti].x <= cx + 2.0f &&
+                            room_asset_.tiles[ti].y >= cy - 2.0f && room_asset_.tiles[ti].y <= cy + 2.0f) {
+                            tile_alive_[ti] = false;
+                        }
+                    }
+                    destroy_instance(instances_[k]);
+                }
+            }
             if (spr_kraidgief_walk_ >= 0) inst.sprite_id = spr_kraidgief_walk_;
             inst.image_index = 0.0f;
             inst.image_speed = 0.0f;
@@ -1256,11 +1275,22 @@ void GameEngine::step_boss_guy(RuntimeInstance& inst) {
             inst.y = lerpf(inst.ystart, 312.0f, t);
             if (inst.timer >= 20020) {
                 inst.exists = false;
+                plat_play_sfx("shatter");
                 for (size_t k = 0; k < instances_.size(); ++k) {
-                    if (instances_[k].exists &&
-                        (instances_[k].obj_type == OBJ_GUY_BOUNCE_BULLET ||
-                         instances_[k].obj_type == OBJ_GUY_FIRE_PILLAR)) {
+                    if (!instances_[k].exists) continue;
+                    if (instances_[k].obj_type == OBJ_GUY_BOUNCE_BULLET ||
+                        instances_[k].obj_type == OBJ_GUY_FIRE_PILLAR) {
                         instances_[k].exists = false;
+                    } else if (instances_[k].obj_type == OBJ_GUY_GLASS) {
+                        float rad = mmf_dir_rad(instances_[k].angle);
+                        instances_[k].hspeed = std::cos(rad) * mmf_speed(60.0f);
+                        instances_[k].vspeed = -std::sin(rad) * mmf_speed(60.0f);
+                        instances_[k].depth = -1;
+                        instances_[k].active = true;
+                    } else if (instances_[k].obj_type == OBJ_GLASSHOLE) {
+                        instances_[k].flags |= FLAG_VISIBLE;
+                        instances_[k].image_index = 1.0f;
+                        instances_[k].image_speed = 0.15f;
                     }
                 }
                 player_.y += 608.0f;
@@ -1303,6 +1333,16 @@ void GameEngine::step_boss_guy(RuntimeInstance& inst) {
             }
             if (inst.hp <= 44) {
                 inst.phase = 1;
+                for (size_t k = 0; k < instances_.size(); ++k) {
+                    if (instances_[k].exists && instances_[k].obj_type == OBJ_GUY_BROW && !instances_[k].active) {
+                        RuntimeInstance& gb = instances_[k];
+                        float sgn = (gb.xscale < 0.0f) ? -1.0f : 1.0f;
+                        gb.angle = -90.0f * sgn;
+                        gb.y = gb.ystart + 10.0f - ((gb.xscale < 0.0f) ? 1.0f : 0.0f);
+                        gb.x = gb.xstart + 51.0f * sgn - ((gb.xscale < 0.0f) ? 1.0f : 0.0f);
+                        gb.active = true; // blocking = true
+                    }
+                }
                 inst.timer = 2500;
                 int psid = (spr_wily_fire_pillar_ >= 0) ? spr_wily_fire_pillar_ : spr_fireball_;
                 static const float sx[6] = {16.0f, 48.0f, 80.0f, 720.0f, 752.0f, 784.0f};

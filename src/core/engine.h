@@ -458,6 +458,12 @@ private:
     int spr_save_evil_wake_ = -1;
     int spr_save_very_hard_ = -1;
 
+    // Batch 3 gameplay parity cached sprites
+    int spr_dead_bugz_ = -1;
+    int spr_turret_die_ = -1;
+    int spr_gradius_bullets_ = -1;
+    int spr_drac_explosion_ = -1;
+
     GameState state_ = STATE_TITLE;
     DisplayMode display_mode_ = DISPLAY_LETTERBOX;
     int diff_ = 0; // 0=Medium, 1=Hard, 2=Very Hard, 3=Impossible

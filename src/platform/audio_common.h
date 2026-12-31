@@ -180,6 +180,51 @@ inline bool synth_fallback_sfx(const std::string& name, std::vector<int16_t>& ou
         gen_notes(notes, 5, 110, 0.26f);
         return true;
     }
+    if (name == "zeldatext") {
+        gen_sweep(980.0f, 1040.0f, 28, 0.18f, true, false);
+        return true;
+    }
+    if (name == "alarm") {
+        const float notes[2] = {880.0f, 660.0f};
+        gen_notes(notes, 2, 70, 0.24f);
+        return true;
+    }
+    if (name == "magic") {
+        const float notes[4] = {523.25f, 659.25f, 783.99f, 1046.50f};
+        gen_notes(notes, 4, 42, 0.22f);
+        return true;
+    }
+    if (name == "item" || name == "Sound Effect (4)") {
+        const float notes[3] = {587.33f, 783.99f, 1174.66f};
+        gen_notes(notes, 3, 65, 0.24f);
+        return true;
+    }
+    if (name == "explode") {
+        gen_sweep(160.0f, 35.0f, 260, 0.32f, true, true);
+        return true;
+    }
+    if (name == "kraidgiefroarfast" || name == "dra_aghh") {
+        gen_sweep(240.0f, 75.0f, 180, 0.30f, true, true);
+        return true;
+    }
+    if (name == "metroid_noise") {
+        gen_sweep(1100.0f, 620.0f, 140, 0.22f, false, true);
+        return true;
+    }
+    if (name == "beware_i" || name == "run_cowd" || name == "aargh") {
+        float f0 = (name == "beware_i") ? 190.0f : ((name == "run_cowd") ? 260.0f : 320.0f);
+        gen_sweep(f0, 62.0f, 220, 0.30f, true, true);
+        return true;
+    }
+    if (name == "song162") {
+        gen_sweep(620.0f, 220.0f, 75, 0.22f, true, false);
+        return true;
+    }
+    if (name == "meow") {
+        const float notes[3] = {620.0f, 940.0f, 700.0f};
+        gen_notes(notes, 3, 45, 0.22f);
+        return true;
+    }
     return false;
 }
 

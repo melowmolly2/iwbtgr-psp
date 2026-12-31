@@ -895,6 +895,90 @@ static int run_headless_test(const std::string& assets_root) {
         std::printf("PASS: Batch 2 verified (Castlevania, Graveyard, Metroid, Factory, Labyrinth, Fortress2, Road, Tower)\n");
     }
 
+    // Batch 3 verification: KraidgiefCeiling/FallingSpike, GradiusBugz/Drones, BiggusBrickus/DragonBlock,
+    // NatsCat, HillMove, Fire cycles, The Guy Glass1-5/GlAsshole/Guybrow/GuyDarkness
+    {
+        auto find_first_obj = [&](int obj_type) -> const RuntimeInstance* {
+            for (const auto& inst : engine.instances()) {
+                if (inst.exists && inst.obj_type == obj_type) return &inst;
+            }
+            return nullptr;
+        };
+
+        // 1. rKraidgiefBoss (11): KraidgiefCeiling & KraidgiefFallingSpike
+        engine.change_room(11, true, 400.0f, true, 500.0f, 0.0f, 0.0f, false);
+        if (count_obj(OBJ_KRAIDGIEF_CEILING) < 10 || count_obj(OBJ_KRAIDGIEF_FALLING_SPIKE) < 10) {
+            std::fprintf(stderr, "FAIL: rKraidgiefBoss Batch 3 missing (ceil=%d fspike=%d)\n",
+                         count_obj(OBJ_KRAIDGIEF_CEILING), count_obj(OBJ_KRAIDGIEF_FALLING_SPIKE));
+            return 1;
+        }
+        const RuntimeInstance* kfs = find_first_obj(OBJ_KRAIDGIEF_FALLING_SPIKE);
+        uint32_t kfs_hex = kfs->hex_id;
+        float kfs_y0 = kfs->y;
+        if (RuntimeInstance* m = engine.find_instance_by_hex_mut(kfs_hex)) m->active = true;
+        for (int f = 0; f < 60; ++f) engine.step(0);
+        const RuntimeInstance* kfs_after = engine.find_instance_by_hex(kfs_hex);
+        if (!kfs_after || kfs_after->y <= kfs_y0) {
+            std::fprintf(stderr, "FAIL: KraidgiefFallingSpike did not drop after 50f shake\n");
+            return 1;
+        }
+
+        // 2. rGuyFortress2 (16): GradiusBugz, GradiusDrones, LuBooHoo, Fire/FireGlow
+        engine.change_room(16, true, 100.0f, true, 100.0f, 0.0f, 0.0f, false);
+        if (count_obj(OBJ_GRADIUS_BUGZ) < 1 || count_obj(OBJ_GRADIUS_DRONES) < 1 ||
+            count_obj(OBJ_LU_BOO_HOO) < 1 || count_obj(OBJ_FIRE) < 1 || count_obj(OBJ_FIRE_GLOW) < 1) {
+            std::fprintf(stderr, "FAIL: rGuyFortress2 Batch 3 missing (bugz=%d drones=%d lubu=%d fire=%d glow=%d)\n",
+                         count_obj(OBJ_GRADIUS_BUGZ), count_obj(OBJ_GRADIUS_DRONES),
+                         count_obj(OBJ_LU_BOO_HOO), count_obj(OBJ_FIRE), count_obj(OBJ_FIRE_GLOW));
+            return 1;
+        }
+
+        // 3. rGuyRoad (9): BiggusBrickus, DragonBlock, NatsCat
+        engine.change_room(9, true, 100.0f, true, 100.0f, 0.0f, 0.0f, false);
+        if (count_obj(OBJ_BIGGUS_BRICKUS) < 1 || count_obj(OBJ_DRAGON_BLOCK) < 1 || count_obj(OBJ_NATS_CAT) < 1) {
+            std::fprintf(stderr, "FAIL: rGuyRoad Batch 3 missing (bb=%d db=%d cat=%d)\n",
+                         count_obj(OBJ_BIGGUS_BRICKUS), count_obj(OBJ_DRAGON_BLOCK), count_obj(OBJ_NATS_CAT));
+            return 1;
+        }
+
+        // 4. rGraveyard (4): HillMove rises 32px when activated
+        engine.change_room(4, true, 100.0f, true, 100.0f, 0.0f, 0.0f, false);
+        const RuntimeInstance* hm = find_first_obj(OBJ_HILL_MOVE);
+        if (!hm) {
+            std::fprintf(stderr, "FAIL: rGraveyard missing HillMove\n");
+            return 1;
+        }
+        uint32_t hm_hex = hm->hex_id;
+        float hm_y0 = hm->y;
+        if (RuntimeInstance* m = engine.find_instance_by_hex_mut(hm_hex)) m->active = true;
+        for (int f = 0; f < 30; ++f) engine.step(0);
+        const RuntimeInstance* hm_after = engine.find_instance_by_hex(hm_hex);
+        if (!hm_after || hm_after->y > hm_y0 - 30.0f) {
+            std::fprintf(stderr, "FAIL: HillMove did not rise 32px (y0=%.1f y=%.1f)\n",
+                         hm_y0, hm_after ? hm_after->y : -1.0f);
+            return 1;
+        }
+
+        // 5. rGuyFortress1 (14): FirePermanent / FireShortPermanent / FireOnce
+        engine.change_room(14, true, 100.0f, true, 100.0f, 0.0f, 0.0f, false);
+        if (count_obj(OBJ_FIRE_PERMANENT) < 1 || count_obj(OBJ_FIRE_SHORT_PERMANENT) < 1 ||
+            count_obj(OBJ_FIRE_ONCE) < 1) {
+            std::fprintf(stderr, "FAIL: rGuyFortress1 Batch 3 Fire variants missing\n");
+            return 1;
+        }
+
+        // 6. rGuyBoss (18): Glass1-5, GlAsshole, Guybrow, GuyDarkness
+        engine.change_room(18, true, 100.0f, true, 500.0f, 0.0f, 0.0f, false);
+        if (count_obj(OBJ_GUY_GLASS) < 5 || count_obj(OBJ_GLASSHOLE) < 1 ||
+            count_obj(OBJ_GUY_BROW) < 2 || count_obj(OBJ_GUY_DARKNESS) < 1) {
+            std::fprintf(stderr, "FAIL: rGuyBoss Batch 3 missing (glass=%d hole=%d brow=%d dark=%d)\n",
+                         count_obj(OBJ_GUY_GLASS), count_obj(OBJ_GLASSHOLE),
+                         count_obj(OBJ_GUY_BROW), count_obj(OBJ_GUY_DARKNESS));
+            return 1;
+        }
+        std::printf("PASS: Batch 3 verified (Kraidgief ceiling/spikes, Gradius, Road blocks, NatsCat, HillMove, Fire, Guy glass/brows)\n");
+    }
+
     float peak_mb = float(engine.assets().peak_tex_ram_bytes()) / (1024.0f * 1024.0f);
     std::printf("PASS: Peak streamed texture RAM across all 22 rooms = %.2f MB (PSP-1000 friendly: %s)\n",
                 peak_mb, (peak_mb < 16.0f) ? "YES" : "NO");

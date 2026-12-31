@@ -844,10 +844,10 @@
   "texture_count": 84,
   "total_ptex_file_bytes": 23234688,
   "total_decoded_tex_ram_mb": 22.16,
-  "sprite_count": 269,
-  "frame_count": 885,
-  "mask_blob_bytes": 322550,
-  "sprites_bin_bytes": 360082,
+  "sprite_count": 273,
+  "frame_count": 910,
+  "mask_blob_bytes": 325770,
+  "sprites_bin_bytes": 363922,
   "rooms": {
     "rGuy1": {
       "width": 4800,
