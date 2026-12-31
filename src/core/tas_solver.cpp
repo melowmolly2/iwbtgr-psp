@@ -94,6 +94,7 @@ static bool in_box(const GameEngine& eng, const SolverWaypoint& wp) {
     if (wp.kind == WP_BOARD_CRUSHER) {
         const RuntimeInstance* st = eng.find_instance_by_hex(0x00276968u);
         if (!st || !st->exists || st->y < 855.0f || st->vspeed > 0.0f) return false;
+        if (!p.on_platform) return false;
     }
     if (wp.kind == WP_RYU_BTN_OFF) {
         const RuntimeInstance* b = eng.find_instance_by_hex(0x000329D5u);
@@ -120,6 +121,15 @@ static bool in_box(const GameEngine& eng, const SolverWaypoint& wp) {
         // PlatformReset (896, 1760) must be toggled ON so the 5 S(1,2) moving platforms rise
         const RuntimeInstance* pr = eng.find_instance_by_hex(0x001635D7u);
         if (!pr || !pr->active) return false;
+    }
+    if (wp.kind == WP_BEAM && wp.target_orb == 19) {
+        // Must have just bounced off a SnifitBullet (vspeed = -8.5, djump = true)
+        if (!p.djump || p.vspeed > -7.0f) return false;
+    }
+    if (wp.kind == WP_BEAM && wp.target_orb == 17) {
+        // Snifit (64, 1504, hex 00304E0E) must be destroyed by a stomped SnifitBullet
+        const RuntimeInstance* sn = eng.find_instance_by_hex(0x00304E0Eu);
+        if (sn && sn->exists) return false;
     }
     return true;
 }
@@ -545,19 +555,20 @@ static bool solve_boss_with_bot(GameEngine& eng, TasRunner& tas, const SolverWay
     uint32_t start_total = tas.total_frames();
     const int max_frames = wp.max_chunks * wp.chunk_frames;
     auto start_snap = eng.capture_snapshot();
-    const int max_retries = (wp.target_orb == ORB_MOTHER) ? 31 :
-                            ((wp.target_orb == ORB_DRAGON || wp.target_orb == ORB_GUY) ? 12 : 1);
+    const int max_retries = (wp.target_orb == ORB_MOTHER || wp.target_orb == ORB_DRACULA) ? 31 : 12;
     int last_fail_f = 0;
     float last_fail_x = 0.0f, last_fail_y = 0.0f;
     for (int attempt = 0; attempt < max_retries; ++attempt) {
         if (attempt > 0) eng.restore_snapshot(start_snap);
-        eng.set_bot_variant((wp.target_orb == ORB_MOTHER || wp.target_orb == ORB_DRAGON) ? attempt : 0);
+        eng.set_bot_variant((wp.target_orb == ORB_MOTHER || wp.target_orb == ORB_DRAGON || wp.target_orb == ORB_DRACULA) ? attempt : 0);
         std::vector<uint32_t> rec;
         rec.reserve(2048);
         int wait_f = (wp.target_orb == ORB_MOTHER || wp.target_orb == ORB_DRAGON) ? 0 : (attempt * 4);
         bool dead = false;
         for (int w = 0; w < wait_f; ++w) {
             uint32_t wb = ((w % 3) == 0) ? uint32_t(BTN_SHOOT) : 0u;
+            if ((attempt % 3) == 1) wb |= uint32_t(BTN_RIGHT);
+            else if ((attempt % 3) == 2) wb |= uint32_t(BTN_LEFT);
             eng.step(wb);
             rec.push_back(wb);
             if (!eng.player().alive || eng.game_over_active()) { dead = true; break; }
@@ -642,8 +653,8 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"S(2,1) Left Ledge",      0, 1585,  820, 1645,  892, 1616,  875, 1570,  760, 1760, 1120,  80, 48, 6, WP_BEAM,          0},
         // 4d. S(2,1): hop right onto block (1664..1760, y=864) to trigger SpikeTrap crusher (0006C4F8 at 1664,856)
         {"S(2,1) Trigger Crusher", 0, 1670,  820, 1725,  860, 1696,  852, 1570,  720, 1760,  940,  60, 32, 6, WP_BEAM,          0},
-        // 5. S(2,1): wait/dodge left on block (1568..1632, y=896) while SpikeTrap slams down, then hop onto its safe top
-        {"S(2,1) Board Crusher",   0, 1670,  835, 1722,  858, 1696,  851, 1570,  720, 1760,  940,  60, 32, 6, WP_BOARD_CRUSHER, 0},
+        // 5. S(2,1): wait/dodge left on block (1568..1632, y=896) while SpikeTrap slams down, then hop onto its safe top right (1704..1716) to clear spikeRight(1664,544)
+        {"S(2,1) Board Crusher",   0, 1704,  845, 1716,  856, 1710,  851, 1570,  720, 1760,  940,  80, 48, 6, WP_BOARD_CRUSHER, 0},
         // 6a. Ride SpikeTrap elevator (alarm0=250, vspeed=-1) up to S(2,0) entrance (just below spikeDown 1722,523)
         {"S(2,1)->S(2,0) Elev",    0,    0,    0,    0,  565,    0,    0,    0,    0,    0,    0, 220,  1, 4, WP_WAIT_ELEVATOR, 0},
         // 6b. Ride & weave through the tiny spikeLeft/spikeRight chimney (1678..1690) up to y=345
@@ -703,7 +714,7 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         // 15i. rGraveyard S(2,0) -> S(3,0): land on PillarMove (y=119) and hop OVER block (2368,96) into S(3,0)
         {"rGrave S(2,0)->S(3,0)",  4, 2440,   10, 2540,  220, 2460,   60, 1960,   10, 2560,  320, 100, 24, 6, WP_BEAM,          0},
         // 15j. rGraveyard S(3,0): clear SpikeUpExtend pyramid (2720,256) onto block (2816,320), then trigger MoonSmall (3008,352)
-        {"rGrave S(3,0) OverPyr",  4, 2800,  140, 2900,  315, 2840,  130, 2380,  -20, 2960,  460,  80, 48, 4, WP_SHOOT_BEAM,    0},
+        {"rGrave S(3,0) OverPyr",  4, 2800,  140, 2900,  315, 2840,  130, 2380,  -20, 2960,  460, 120, 64, 4, WP_SHOOT_BEAM,    0},
         {"rGrave S(3,0) Moon",     4, 2990,  280, 3080,  440, 3020,  360, 2760,  -20, 3140,  520,  80, 24, 6, WP_SHOOT_BEAM,    0},
         // 15k. rGraveyard S(3,0) -> rMechaBirdoBoss (room 13) via warp (2400,1216)
         {"Enter rMechaBirdo",     13,    0,    0,  800,  608, 3060, 1220, 2400,   10, 3160, 1240, 140, 24, 6, WP_BEAM,          0},
@@ -804,7 +815,10 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"rGuy1 S(0,2) Safe",      0,  770, 1410,  795, 1435,  782, 1431,  720, 1270,  880, 1460,  40, 16, 6, WP_BEAM,          0},
         {"rGuy1 WaitSnifitF",      0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 120,  1, 4, WP_WAIT_FIRST_SPIKE, 3},
         {"rGuy1 S(0,2) Over512D",  0,  360, 1290,  495, 1465,  420, 1420,  310, 1270,  810, 1620,  50, 48, 6, WP_BEAM,          0},
-        {"Enter rKraidgiefLair",   3,    0,    0, 6400, 1824,  400, 1820,  320, 1270,  520, 1860,  40, 20, 6, WP_BEAM,          2},
+        // 20d. rGuy1 S(0,2): bounce on SnifitBullet #3, trigger rotato=1 & stand left of Snifit(64,1504) on block(0,1568) so SnifitCannon shoots Snifit, disabling the laser!
+        {"rGuy1 S(0,2) Bounce2",   0,  270, 1410,  420, 1500,  340, 1488,  268, 1340,  520, 1660,  50, 48, 6, WP_BEAM,         19},
+        {"rGuy1 S(0,2) KillSnifit",0,   16, 1480,  160, 1565,   42, 1559,   16, 1280,  420, 1660,  80, 48, 6, WP_BEAM,         17},
+        {"Enter rKraidgiefLair",   3,    0,    0, 6400, 1824,  384, 1820,   16, 1280,  480, 1860,  80, 48, 6, WP_BEAM,          0},
         // 21a. rKraidgiefLair S(0,0): wait safely in empty right column (x=512..544) while Tetris stacks to y=192, then climb & escape!
         {"Kraid S(0,0) SafeCol2",  3,  524,  540,  540,  575,  530,  567,  220,    0,  550,  580,  40, 12, 6, WP_BEAM,          0},
         {"Kraid S(0,0) WaitTet1B", 3,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 200,  1, 4, WP_WAIT_FIRST_SPIKE, 5},
@@ -1017,8 +1031,8 @@ bool solve_story_tas(const std::string& assets_root, const std::string& out_tas_
         {"Tour S(3,2) Climb2",     5, 2500, 1660, 3050, 1780, 2750, 1700, 2460, 1580, 3120, 2060, 100, 24, 6, WP_BEAM,          0},
         {"Tour S(3,2) Climb3",     5, 2500, 1400, 3050, 1520, 2750, 1440, 2460, 1320, 3120, 1800, 100, 24, 6, WP_BEAM,          0},
         {"Tour S(3,1) Climb4",     5, 2500, 1100, 3050, 1220, 2750, 1140, 2460, 1020, 3120, 1540, 100, 24, 6, WP_BEAM,          0},
-        {"Tour S(3,1) Climb5",     5, 2500,  820, 3050,  940, 2750,  860, 2460,  740, 3120, 1240, 100, 24, 6, WP_BEAM,          0},
-        {"Tour S(3,0) Climb6",     5, 2500,  520, 3050,  650, 2750,  560, 2460,  440, 3120,  960, 100, 24, 6, WP_BEAM,          0},
+        {"Tour S(3,1) Climb5",     5, 2500,  820, 3050,  940, 2750,  860, 2460,  740, 3120, 1360, 100, 24, 6, WP_BEAM,          0},
+        {"Tour S(3,0) Climb6",     5, 2500,  520, 3050,  650, 2750,  560, 2460,  440, 3120, 1080, 100, 24, 6, WP_BEAM,          0},
         {"Tour S(3,0) Climb7",     5, 2500,  280, 3050,  390, 2820,  340, 2460,  220, 3120,  820, 100, 24, 6, WP_BEAM,          0},
         {"Tour S(3,0) Plat2984",   5, 2940,  220, 3050,  285, 2984,  270, 2700,  150, 3120,  520,  80, 24, 6, WP_BEAM,          0},
         {"Tour S(3,0) Orb",        5, 2755,  195, 2835,  252, 2784,  224, 2680,  120, 3120,  350,  80, 24, 6, WP_BEAM,          3},

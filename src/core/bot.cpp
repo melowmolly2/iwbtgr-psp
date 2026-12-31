@@ -689,15 +689,25 @@ uint32_t BossRushBot::compute_buttons(const GameEngine& engine) {
             want_shoot = b->vulnerable;
         } else if (b->flags & FLAG_VISIBLE) {
             desired_x = (b->x < 400.0f) ? 520.0f : 280.0f;
+            if (variant_ >= 12) desired_x = 800.0f - desired_x;
             want_shoot = b->vulnerable;
-            align = b->vulnerable;
+            bool safe_win = (variant_ < 16) || (b->timer >= 145 && b->timer < 220);
+            align = b->vulnerable && safe_win;
             align_y = b->y - 220.0f; // Dracula head height (~323)
         }
-        out_btn = step_combat(engine, 72.0f, 728.0f, 543.0f, desired_x, face,
+        if (!near_plasm && variant_ > 0) {
+            float off = float(((variant_ - 1) % 12) - 5) * 40.0f;
+            desired_x = std::max(96.0f, std::min(704.0f, desired_x + off));
+        }
+        float xmin = (variant_ >= 16) ? 150.0f : 72.0f;
+        float xmax = (variant_ >= 16) ? 650.0f : 728.0f;
+        out_btn = step_combat(engine, xmin, xmax, 543.0f, desired_x, face,
                               want_shoot, want_skip, align, align_y, true,
                               0, 0, 0, 0, 0, 0);
         // Active jump + double-jump cadence to reach Dracula's head height (y~323) when safe
-        if (align && !near_plasm && engine.active_enemy_bullets() < 4 && std::fabs(p.x - b->x) > 120.0f) {
+        int max_eb = (variant_ >= 24) ? 2 : 4;
+        float min_dx = (variant_ >= 24) ? 240.0f : 120.0f;
+        if (align && !near_plasm && engine.active_enemy_bullets() < max_eb && std::fabs(p.x - b->x) > min_dx) {
             bool on_ground = (std::fabs(p.y - 534.0f) < 2.5f && p.vspeed >= -0.05f);
             if (on_ground) {
                 if (prev_jump_) out_btn &= ~BTN_JUMP;

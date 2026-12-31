@@ -549,7 +549,8 @@ void GameEngine::reset_room_instances() {
             inst.flags |= FLAG_PLATFORM;
         }
         if (inst.obj_type == OBJ_SPIKE_TRAP) {
-            // Match SpikeTrap.gml: top surface is rideable platform; underside/body kills only while slamming down
+            // Match SpikeTrap.gml: top surface is rideable platform (movingPlatform at y+1);
+            // underside spikes (blockKill 64x16 at y+8..y+24) are ALWAYS active and checked explicitly.
             inst.flags |= FLAG_PLATFORM;
             inst.flags &= ~FLAG_KILLER;
             inst.alarm[0] = -1;
@@ -3432,6 +3433,8 @@ void GameEngine::step_enemy_bullets() {
                 // Non-aggressive SnifitBullet (rGuy1 S(0,2)): bounce Kid up (SnifitBullet.gml)
                 if (current_room_id_ == 0 && b.sprite_id == spr_snifit_bullet_ &&
                     b.vspeed == 0.0f && b.hspeed > 0.0f && b.hspeed < 3.5f) {
+                    b.x -= 16.0f;
+                    b.y += 16.0f;
                     b.hspeed = 0.0f;
                     b.vspeed = 2.5f;
                     b.angle = 270.0f;
@@ -3441,8 +3444,26 @@ void GameEngine::step_enemy_bullets() {
                     plat_play_sfx("tysonhitted");
                     continue;
                 }
+                if (current_room_id_ == 0 && b.sprite_id == spr_snifit_bullet_ &&
+                    b.hspeed == 0.0f && b.vspeed > 0.0f) {
+                    continue; // Stomped/dead SnifitBullet is harmless to Kid (SnifitBullet.gml)
+                }
                 kill_player();
                 return;
+            }
+        }
+        // Any SnifitBullet hitting Snifit destroys Snifit (SnifitBullet.gml Collision_Snifit —
+        // including rotato=1 aimed shots fired through Snifit when Kid stands left of Snifit!)
+        if (current_room_id_ == 0 && b.sprite_id == spr_snifit_bullet_) {
+            for (size_t k = 0; k < instances_.size(); ++k) {
+                RuntimeInstance& sn = instances_[k];
+                if (!sn.exists || sn.obj_type != OBJ_SNIFIT) continue;
+                if (b.x + 12.0f >= sn.x && b.x - 12.0f <= sn.x + 32.0f &&
+                    b.y + 12.0f >= sn.y && b.y - 12.0f <= sn.y + 32.0f) {
+                    plat_play_sfx("break");
+                    destroy_instance(sn);
+                    break;
+                }
             }
         }
     }
@@ -3962,7 +3983,10 @@ void GameEngine::step_instances() {
         }
 
         // SpikeTrap crusher-elevator (SpikeTrap.gml: slam down at vspeed=36, wait 250f, rise at vspeed=-1)
+        // Underside blockKill (64x16 at y+8..y+24) is ALWAYS active (never toggled off while stationary/rising),
+        // preventing Kid from phasing upward through the spikes onto the rideable top platform.
         if (inst.obj_type == OBJ_SPIKE_TRAP) {
+            float prev_y = inst.y - inst.vspeed;
             if (inst.alarm[0] > 0) {
                 if (--inst.alarm[0] == 0) {
                     inst.vspeed = -1.0f;
@@ -3977,8 +4001,15 @@ void GameEngine::step_instances() {
                 inst.vspeed = 0.0f;
                 inst.y = inst.ystart;
             }
-            if (inst.vspeed > 0.0f) inst.flags |= FLAG_KILLER;
-            else inst.flags &= ~FLAG_KILLER;
+            inst.flags &= ~FLAG_KILLER;
+            if (player_.alive) {
+                float ky0 = (inst.y > prev_y ? prev_y : inst.y) + 8.0f;
+                float ky1 = inst.y + 24.0f;
+                if (player_.x + 5.0f >= inst.x && player_.x - 6.0f <= inst.x + 64.0f &&
+                    player_.y + 8.0f >= ky0 && player_.y - 11.0f <= ky1) {
+                    kill_player();
+                }
+            }
         }
 
         // KumoPlatform returns to ystart when inactive and stops on KumoStopper
@@ -4047,6 +4078,15 @@ void GameEngine::step_instances() {
                                 break;
                             }
                         }
+                    }
+                } else if (player_.alive) {
+                    // SnifitCannon.gml: diagonal 315-deg blockKill laser (length 640, half-width ~16px)
+                    float dx = player_.x - inst.x;
+                    float dy = player_.y - inst.y;
+                    float along = (dx + dy) * 0.70710678f;
+                    float perp = std::fabs((dy - dx) * 0.70710678f);
+                    if (along >= -8.0f && along <= 640.0f && perp <= 16.0f) {
+                        kill_player();
                     }
                 }
             }
@@ -5402,13 +5442,22 @@ void GameEngine::step_instances() {
         }
 
         // FallingCeilingSpike stretches 31px downward when activated (GM8.2 FallingCeilingSpike.gml)
-        if (inst.obj_type == OBJ_FALLING_CEILING_SPIKE && inst.active && inst.timer < 31) {
-            if (inst.timer == 0) {
-                inst.timer = 1;
-                inst.y += 1.0f;
+        if (inst.obj_type == OBJ_FALLING_CEILING_SPIKE && inst.active) {
+            if (inst.timer < 31) {
+                if (inst.timer == 0) {
+                    inst.timer = 1;
+                    inst.y += 1.0f;
+                }
+                inst.timer += 2;
+                inst.y += 2.0f;
             }
-            inst.timer += 2;
-            inst.y += 2.0f;
+            // GM8.2 FallingCeilingSpike.gml: stretched upper stem blockKill [x..x+32] x [y-stretch..y]
+            if (inst.timer > 0 && player_.alive) {
+                if (player_.x + 5.0f >= inst.x && player_.x - 6.0f <= inst.x + 32.0f &&
+                    player_.y + 8.0f >= inst.y - float(inst.timer) && player_.y - 11.0f <= inst.y) {
+                    kill_player();
+                }
+            }
         }
 
         // DumbBugz homes toward Kid when in view
