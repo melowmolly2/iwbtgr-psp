@@ -34,9 +34,11 @@ jobs:
         run: |
           mkdir -p dist/IWBTGR
           cp build_psp/EBOOT.PBP dist/IWBTGR/
+          cp story_speedrun.tas dist/IWBTGR/
           cp -r assets dist/IWBTGR/assets
           if [ -d data ]; then cp -r data dist/IWBTGR/data; fi
           test -s dist/IWBTGR/EBOOT.PBP
+          test -s dist/IWBTGR/story_speedrun.tas
           test -s dist/IWBTGR/assets/sprites.bin
           test -d dist/IWBTGR/data
           ls -lh dist/IWBTGR/
