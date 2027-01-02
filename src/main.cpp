@@ -979,6 +979,51 @@ static int run_headless_test(const std::string& assets_root) {
         std::printf("PASS: Batch 3 verified (Kraidgief ceiling/spikes, Gradius, Road blocks, NatsCat, HillMove, Fire, Guy glass/brows)\n");
     }
 
+    // Verify GM8.2 audio data/ assets (30 BGM .ogg tracks + metadata)
+    {
+        std::string data_root = "data";
+        if (assets_root.size() > 6 &&
+            assets_root.compare(assets_root.size() - 6, 6, "assets") == 0 &&
+            (assets_root[assets_root.size() - 7] == '/' ||
+             assets_root[assets_root.size() - 7] == '\\')) {
+            data_root = assets_root.substr(0, assets_root.size() - 6) + "data";
+        }
+        if (!plat_audio_has_external_data()) {
+            std::fprintf(stderr, "FAIL: plat_audio_has_external_data() is false (data_root=%s)\n", data_root.c_str());
+            return 1;
+        }
+        static const char* kMetaFiles[3] = {
+            "_loop.txt", "_volume.txt", "_voices.txt"
+        };
+        for (int i = 0; i < 3; ++i) {
+            std::string p = data_root + "/" + kMetaFiles[i];
+            FILE* f = std::fopen(p.c_str(), "rb");
+            if (!f) {
+                std::fprintf(stderr, "FAIL: Missing audio metadata file: %s\n", p.c_str());
+                return 1;
+            }
+            std::fclose(f);
+        }
+        static const char* kBgmTracks[30] = {
+            "12", "001 megaman2", "zeldamusic (2)", "kirby", "ghoulsandgoblins (2)",
+            "tourian", "001 BionicCommando (2)", "castlevania", "castleenterance", "DuckTales",
+            "montyontherun (2)", "bolbox", "bossrush", "mariofall", "zel3-ending",
+            "tetrismusic (2)", "motherbrain", "itemroom", "tourianescape (2)", "draculafight",
+            "ikaruga", "bowsernormal", "bowserfast (2)", "bowserfastest", "Battle 3",
+            "megamanboss", "contra", "gradius", "zelda", "saveselect"
+        };
+        for (int i = 0; i < 30; ++i) {
+            std::string p = data_root + "/" + kBgmTracks[i] + ".ogg";
+            FILE* f = std::fopen(p.c_str(), "rb");
+            if (!f) {
+                std::fprintf(stderr, "FAIL: Missing BGM track: %s\n", p.c_str());
+                return 1;
+            }
+            std::fclose(f);
+        }
+        std::printf("PASS: Audio data/ verified (30 BGM .ogg tracks + loop/volume/voices metadata)\n");
+    }
+
     float peak_mb = float(engine.assets().peak_tex_ram_bytes()) / (1024.0f * 1024.0f);
     std::printf("PASS: Peak streamed texture RAM across all 22 rooms = %.2f MB (PSP-1000 friendly: %s)\n",
                 peak_mb, (peak_mb < 16.0f) ? "YES" : "NO");
@@ -1300,6 +1345,7 @@ int main(int argc, char** argv) {
     (void)headless;
     (void)headless_bot;
     (void)solve_story_file;
+    (void)optimize_seed_file;
     (void)replay_tas_file;
 #endif
 

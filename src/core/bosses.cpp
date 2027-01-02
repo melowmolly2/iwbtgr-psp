@@ -1306,6 +1306,7 @@ void GameEngine::step_boss_guy(RuntimeInstance& inst) {
                         instances_[gi].hp = 11;
                     }
                 }
+                plat_play_bgm("contra");
                 banner_text_ = "PHASE 2: THE GUY!";
                 banner_timer_ = 120;
                 return;

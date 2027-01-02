@@ -6,7 +6,8 @@ dist-psp/
 *.exe
 *.bmp
 *.png
-save.dat
+save*.dat
+settings.dat
 *.tas
 !story_speedrun.tas
 EBOOT.PBP

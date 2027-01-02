@@ -46,6 +46,7 @@ echo "[3/3] Packaging dist/IWBTGR/ ..."
 rm -rf dist/IWBTGR
 mkdir -p dist/IWBTGR
 cp build_psp/EBOOT.PBP dist/IWBTGR/EBOOT.PBP
+if [ -f story_speedrun.tas ]; then cp story_speedrun.tas dist/IWBTGR/story_speedrun.tas; fi
 cp -r assets dist/IWBTGR/assets
 if [ -d data ]; then cp -r data dist/IWBTGR/data; fi
 

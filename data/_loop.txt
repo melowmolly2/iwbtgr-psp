@@ -1,0 +1,17 @@
+12=6620
+DuckTales=15139
+gradius=698
+kirby=6323
+megamanboss=6388
+bowsernormal=4040
+bowserfast (2)=9702
+bowserfastest=2746
+zeldamusic (2)=6386
+bolbox=11820
+Battle 3=14739
+castleenterance=72255
+contra=2352
+draculafight=11742
+ghoulsandgoblins (2)=32570
+FatalOK=371
+WiiShop=6480

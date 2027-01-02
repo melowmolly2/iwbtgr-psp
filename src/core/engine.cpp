@@ -1635,8 +1635,9 @@ const char* GameEngine::room_song_for_current_view() const {
         "bolbox",                 // 18: rGuyBoss
         "bossrush",               // 19: rBossRush
         "mariofall",              // 20: rEnding
-        ""                        // 21: rCredits
+        "zel3-ending"             // 21: rCredits
     };
+    if (current_room_id_ == 13) return (boss_orbs_ & ORB_BIRDO) ? "" : "ikaruga";
     if (current_room_id_ >= 0 && current_room_id_ < 22) return room_bgm[current_room_id_];
     return "";
 }
@@ -4903,6 +4904,7 @@ void GameEngine::step_instances() {
             if (!inst.active && player_.alive &&
                 std::fabs(inst.x - player_.x) < 360.0f && std::fabs(inst.y - player_.y) < 320.0f) {
                 inst.active = true;
+                plat_play_bgm("gradius");
                 float a = std::atan2(player_.y - inst.y, player_.x - inst.x);
                 inst.hspeed = std::cos(a) * 3.75f;
                 inst.vspeed = std::sin(a) * 3.75f;
@@ -4923,6 +4925,7 @@ void GameEngine::step_instances() {
                 if (inst.sub_state == 0 && player_.alive &&
                     std::fabs(inst.x - player_.x) < 340.0f && std::fabs(inst.y - player_.y) < 280.0f) {
                     inst.sub_state = 1;
+                    plat_play_bgm("gradius");
                     inst.hspeed = 3.75f;
                     int bsid = (spr_gradius_bullets_ >= 0) ? spr_gradius_bullets_ : spr_cherry_;
                     const float degs[3] = {135.0f, 180.0f, 225.0f};
